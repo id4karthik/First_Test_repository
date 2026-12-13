@@ -1,0 +1,2881 @@
+MQ install (Server)
+
+- login as root
+- create “mqm” user and group
+- create “mqm” folder under /var and /opt
+- accept the license
+#./mqlicense.sh
+#rpm -ivh Mqseries Runtime
+	    Mqseries Server
+	    Mqseries client
+	    Mqseries Java 
+	    Mqseries JRE
+	    Mqseries TXClient
+	    Mqseries Samples
+	    Mqseries Man
+	    Mqseries SDK
+(or)
+#rpm -ivh --i prefix Mqseries Runtime, …..
+- verify the MQ version by command “mqver”
+- verify with test messages by command “qmqsget | put”
+
+MQ install (client)
+- login as root
+- check the user and group for “mqm”
+- creating folder “mqm” /var and /opt
+- uncompress the tar files “client kit”
+#./MQClient
+
+uninstall MQ
+#rpm -e --noseries --nosuggest --nofiles --nodeps Mqseries SDK, Man, Samples, TXClient ….
+
+-nosuggest – don't suggest packages that provide missing dependency
+
+HA Qmgr setup
+- create “mqm” user and group
+- “mqbrkrs” should be secondary group if we have broker setup.
+- create folder “mqm” under /var and /opt
+- create NFS shared folder under under /var
+ex:
+/var/mqha_QUX1
+
+
+standby setup in HA
+on other server where do you want the standby qmgr,
+
+#/opt/mqm/bin/addmqinf -vName=QPX1 -vDirectory=QPX1 -vPrefix=/var/mqm -vDatapath=/var/mqha_QPX1/data/QPX1
+#dspmqinf -o command QUX1
+- to add addmqinf details of QUX1 Qmgr
+
+(above the details will be in /var/mqm/mqs.ini )
+NFS file system setup
+-NFS file system version is V4
+
+
+#amqmfsck
+- to check whether a shared file system on unix meets the requirements for storing Qmgr data of multi instance Qmgr. 
+
+-c -to test write
+-w -on both machines simultaneously to test waiting
+
+Message Broker install
+- create user and group as “mqbrkrs”
+#./setuplinux64.bin
+- create “mqsi” folder under /var and /opt/ibm
+#mkdir /usr/install
+
+HA MB setup
+- create “mqbrkrs” user and group
+- create “mqsi” folder under /var and /opt/ibm
+- create NFS shared folder under /var
+ex:
+/var/mbha_QUX1BRK
+
+#mqsicreatebroker <Broker.name> -q Qmgr -d defined
+
+-d -to define mq service in Qmgr. The broker will start / stop 	when Qmgr start / stop
+
+on standby machine,
+
+#/opt/bin/IIBv9/bin/mqsiaddbrokerinstance QPX1BRK -e /var/mbha_QPX1BRK
+
+mqs.ini
+/var/mqm/
+. log path
+. default queue manager
+. installation details
+
+qm.ini
+/var/mqm/gmrs/Qmgr.name/
+- can edit primary and secondary log files, file s, buffer s, log type, logpath
+- require Qmgr restart after editing ini file.
+
+
+Client Channel Definition Table (CCDT)
+- it determines the chl authentication information and chl definitions used by client applications to connect to the Qmgr.
+
+	. on Z/OS CCDT is created automatically
+	. CCDT is created when the Qmgr is created
+	. it can be copied to many client from server
+	. client channels are added to the table when we used to define channel 	      
+       command
+	. using the environment variable MQCHJJIB to specify the directory where    
+       the table is located
+	. default CCDT is AMQLCLHL.TAB
+		
+On Linux,
+/var/mqm/qmgrs/QUX1/@ipcc 
+
+On windows,
+./MQ Installation path/data/qmgrs/QUX1/@ipcc 
+
+
+cluster
+
+system.cluster.repository.queue
+- not empty
+- which is used to hold persistent copy of full repository.
+
+System.cluster.command.queue
+- which is used to communicate repository changes between qmgrs.
+- normally it is empty.
+
+System.cluster.transmit.queue
+- which is destination for all the queues.
+
+#ALTER QMGR REPOS(CLUSTER NAME)
+
+#DEFINE QLOCAL(QNAME) CLUSTER(CLUSTER.NAME)
+
+#DIS CLUSQMGR(*) QMTYPE
+
+. REPOS – full repository
+. normal – partial repository
+. should have 2 full repository, to avoid single point of contact
+
+- to create partial repository qmgr
+
+.create cluster sender and receiver channel
+
+#DEFINE CHANNEL(CHANNEL.NAME) CHLTYPE(CLUSSDR | CLUSRCVR) TRPTYPE() CONNAME() CLUSTER(CLUSTER.NAME)
+
+Refresh cluster
+#refresh cluster(cluster.name) repos(yes | no)
+
+- if no, cluster channels are not stopped. Local information wont be refreshed.
+- can be run in partial repository.
+
+- if yes, everything will be removed and rebuilt cluster from other full repository
+- can't run in full repository.
+- discard all local held information
+
+need refresh cluster in the following scenarios,
+- same name cluster receiver channel created in different qmgr.
+- same name qmgrs are joined to cluster.
+- cluster receiver channel's CONNAME if modified.
+- if qmgr removed forcefully by mistake
+- clustered queue not updated in 30 days, grace period is 60 days and then
+get 2085 error after 90 days.
+- if start qmgr from backup
+shouldn't run refresh
+- it will lead to additional load on repository qmgrs.
+- it will refresh locally held information.
+
+
+Reset cluster
+- remove a Qmgr from cluster
+#reset cluster(cluster.name) qmname(Qmgr.name) action(remove) queues(yes | no)
+
+- if yes, will remove cluster queues
+- if you have one full repository setup, move full repository to other Qmgr
+
+#SUSPEND QMGR CLUSTER(WMBUAT1)  MODE(FORCE | QUIECE)
+- to advise other Qmgrs that they should avoid sending messages to that Qmgr.
+
+CLWLPRTY | CLWLRANK
+- will be used when migration
+- to specify the priority of local queues
+
+scenario;
+SUSPEND QMGR CLUSTER(EEEAIPC1)
+
+Remove the CLUSRCVR channel definition,
+ALTER CHANNEL(EESO671P.C) cluster(EEEAIPC1)
+
+Stop the CLUSRCVR channel,
+stop CHANNEL(EESO671P.C)
+
+stop  cluster sender chl,
+STOP CHANNEL(ESO701P.C)
+
+delete chls,
+delete chl(EESO671P.C)
+delete chl(EESO701P.C)
+
+in full  repository,
+reset cluster(EEEAIPC1) action (FORCEREMOVE) QMNAME(EESO1161P) QUEUES (YES)
+
+
+Advantages V7.0.1
+- snapshot captured a refresh time
+- serviceability enhancement
+
+V7.5 
+- mq managed file transfer
+- mq advanced message security (AMS)
+- MCA interception
+- multiple transmission queue
+
+V7.1
+- multi version install capability on distributed platform
+- enhanced security
+- cloud support
+- enhanced clustering
+- improved scalability and  availability on Z/OS
+
+Cause and Reason 
+- an application can connect to any other Qmgrs if we don't set MCA user
+
+dspmq
+-a –display all active qmgr
+-o –default qmgr
+-o standby –if permitted, it will be HA qmgr
+-o all – will display status, default standby information, installation name, path, version
+-x –display active / standby qmgr details
+-all -will display port number and trp type
+
+strmqm
+-c -redefine the qmgr's default system objects
+-ns –don't start command server, channel initiator and services
+-x –start an instance of multiple instance qmgr
+-z -suppress errors
+
+endmqm
+-s -it will check if there is standby running before ending the active instance.
+-x -ending standby instance without ending active.
+-w -wait for process to shutdown
+-i -immediate shutdown
+-p -preemptive shutdown
+
+dltmqm
+#dltmqm <Qmgr.name>
+	- all Qmgr's directory will be deleted
+
+localq
+#define qlocal | ql <Queue.name> <Qmgr.name> <attributes>
+get, put, cluster, masmsgl, masdepth, process, defpsist, trigger | notrigger, trigtype, trigdepth
+
+remoteq
+#define qremote | qr
+	rqmname, rname, xmitq
+
+
+qload
+-to unload | load messages
+
+On Windows.
+C:\Programfiles\IBM\Websphere\qload.exe
+
+#qload -i <Queue.name> -m <Qmgr.name> C:\user\Desktop\test.txt
+- to unload messages from queue to file.
+
+#qload –m QM1 –o Q1 –f C:\user\Desktop\test.txt
+- to load messages from file to queue.
+
+#qload –m QM1 –i Q1 –o Q2
+- copy the messages from queue to another queue
+
+#qload –m QM1 –i Q1 –o Q2 –r#100
+- copy 100 messages from one queue to another quueue
+
+#qload –m QM1 –I Q1 –o Q2
+- move the messages from one queue to another queue
+
+#qload –m QM1 –I Q1 –o Q2 –T1440
+- Move messages older than one day from one Queue to another Queue
+
+put | get test messages
+#amqsput | get <Q..name> <Qmgr.name>
+
+channel
+#define chl(chl.name) chltype(SDR | RCVR) <attributes>
+trptype, xmitq, conname, maxmsgl, replace | noreplace
+- conname('X.X.X.X(port)') – for remote Qmgr
+
+- conname(localhost(port)) – for local Qmgr
+
+#start channel(channel.name)
+or
+#start runmqchl -m <Qmgr.name> -c <channel.name>
+
+#dis chs(*) | chs(Channel.name)
+
+
+queue status
+#dis qs(Q.name) type(handle) curdepth
+- to display the process which is handling the messages
+- to display depth
+
+#clear qlocal(queue.name)
+
+#delete qlocal(queue.name) purge | nopurge
+
+purge – delete the queue even it has committed messages
+nopurge – don't delete the queue if it has committed messages
+
+qmodel
+#define qmodel(queue.name) msgdlvsq(FIFO | priority) deftype(PERMDYN | TEMPDYN)
+
+- to create dynamic queue, we use a template known as a model queue.
+- dynamic queue for reply-to-queue
+
+listener
+#define listener(listener.name) trptype() port() control(manual | Qmgr | startonly)
+
+-Qmgr – to start listener when Qmgr start
+-startonly – it wont stop when qmgr stop
+#start | stop listener(listener.name)
+
+#start runmqlsr -t tcp -m <Qmgr.aname> -p <port>
+#endmqlsr -w -m<Qmgr.name>
+
+#dis lsstatus(listener.name)
+
+
+
+Channels
+Message channel
+- unidirectional
+. sender – reciever chl
+. requester – sender chl
+. cluster sender – cluster reciever chl
+
+
+	MQI channel
+	- bi directional
+	. client connection chl
+	. server connection chl
+
+NPM speed setup on chanel
+	-fast – non persistent messages can be deleted.
+	-normal
+
+runmqsc
+-v - to verify the input commands
+
+	ex: 
+	#runmqsc -v QUX1 <test.txt
+
+Taking service level trace on MB
+
+- start trace
+- stop trace
+- Retrieve the trace log for the specified component.
+- Format the XML trace file. 
+
+#mqsichangetrace <brokername> -t -e <egroup> -l debug -r -c 100000 
+- Put a message on the queue to cause the failure to occur. 
+
+-u – to enable user trace
+-t – to enable service level trace
+-e – execution group
+
+-debug – provides more comprehensive trace
+-normal – basic level of trace information
+-none – this sets tracing off.
+
+#mqsichangetrace <brokername> -t -e <egroup> -l none 
+- Retrieve the trace log for the specified component. 
+
+#mqsireadlog <brokername> -t -e <egroup> -f -o flowtrace.xml 
+- Format the XML trace file. 
+
+#mqsiformatlog -i flowtrace.xml -o serviceflowtrace.txt 
+ - The serviceflowtrace.txt will be in the current working directory. 
+
+
+
+
+Taking user level trace file report on MB
+
+#mqsichangetrace QDX1BRK -u -e IIBSRVR1 -l debug | normal | none
+
+#mqsichangetrace QDX1BRK -u -e IIBSRVR1 -l none
+
+#mqsireadlog QDX1BRK -t -e IIBSRVR1 -f -o /home/mqbrkrs/Trace.xml
+
+#mqsiformatlog -i /home/mqbrkrs/Trace.xml -o /home/mqbrkrs/Trace.txt
+
+
+
+Taking trace on MQ
+- Trace files are created in the directory /var/mqm/trace
+- Trace files are named AMQppppp.qq.TRC
+
+#strmqtrc -m QM1
+- default detail trace of QM1 queue manager
+
+#strmqtrc -m QM1 -t 0
+- default detail trace with no message data included.
+
+#strmqtrc -e -t all -t detail -l 100
+- starting a high detail trace of everything with files that wrap at 100MB
+#strmqtrc -m QM1 -t ssl
+- data associated with using Secure Sockets Layer (SSL) channel security
+
+#endmqtrc 
+- to stop trace
+
+#dspmqtrc *.TRC
+- to format trace output before viewing
+
+Cold Start Qmgr
+
+- it might cause to loose messages
+- Qmgr not to start due to the logs need to be fixed
+- need to backup whenever Qmgr restart failure
+
+on unix,
+	/var/mqm/qmgrs
+	/var/mqm/log
+
+On Windows,
+	C:\Programfiles\IBM\Websphere \Qmgrs
+	C:\Programfiles\IBM\Websphere MQ\log
+
+create a Dummy Qmgr
+
+#crtmqm -lc -lp 3 -ls 2 -f 1024 DUMMY
+	- create the Qmgr with existing Qmgr's values
+
+copy the log files of DUMMY Qmgr existing | to replace the log files.
+
+#cp -pr * /var/mqm/log/Qmgr.name
+
+
+persistent messages are stored in auxiliary storage until the message remove from queue.
+
+	- messages will be stored in registry file
+
+/var/mqm/log/qmgrs/active/amqhlctl.lfh
+
+log
+
+On unix,
+/var/mqm/log/Qmgr.name
+On windows,
+C:\Programfiles\IBM\WebsphereMQ\log\Qmgr.name
+
+-primary and secondary logs can be altered after Qmgr creation
+
+- primary log
+
+	3 | 2 < 510 - unix 
+	3 | 2 < 254 - windows
+
+- secondary log
+	2 | 1 < 509 – unix
+	2 | 1 < 253 – windows
+
+- log file size
+	256 | 32 < 65535 - windows
+ 	1024 | 64 < 65535 – unix
+
+- log configuration (default)
+/var/mqm/mqs.ini
+
+- log configuration (effective)
+/var/mqm/qmgrs/Qmgr.name/qm.ini
+
+Broker
+- EG can be deleted while Broker is running
+- MB V8 allows to edit | create message flows
+
+SYSTEM.BROKER.AUTH 
+SYSTEM.BROKER.AUTH.EG
+	- to give | edit permission for user
+
+stop/start msg flow
+#mqsistop | start QDX1BRK -e IIBSRVR1 -m <flow.name>
+
+-k -for application
+
+#mqsilist 
+- display brokers which all are running on machine
+	
+#mqsireportproperties QUX1BRK -e IIBSRVR1 -o ComIbmJVManager -n jvmMaxHeapSize | jvmMimHeapSize
+-to alter Heap size of appropriate Broker
+
+restart EG
+#mqsireload QUX1BRK -e IIBSRVR1
+
+
+HA – systems at single site with a single configuration
+- planned activity
+- HA is about keeping things running
+- HA typically involve high-speed takeover 
+
+DR – systems at multiple site with replicated configuration
+- unplanned activity
+- while DR is about recovering when HA has failed 
+- DR typically can permit several hours down-time 
+
+WebSphere MQ HA technologies
+• Queue manager clusters 
+• Queue-sharing groups 
+• Support for networked storage 
+• Multi-instance queue managers 
+• HA clusters 
+• Client re-connection 
+
+Shared queues are held in a coupling facility 
+• All queue managers in the QSG can access the messages 
+• Messages remain available even if a queue manager fails 
+• Pull workload balancing 
+• Apps can connect to the group 
+
+MQ offers two ways of configuring for failover:
+• Multi-instance queue managers 
+• HA clusters 
+
+- Multi-instance queue manager typically uses NAS
+  Network Attached Storage (NAS)
+
+- HA clustered queue manager typically uses SAN
+  Storage Area Network (SAN)
+
+Problem and Solutions
+
+. BIP222SE -server error abend action and Broker is not coming up
+- stopping all bib services and data flow engine process
+- delete file from /var/common/locks directory
+- start the Broker.
+
+. mqm doesn't find primary install – Qmgr wont come up.
+- #setmqinst -i -p /opt/mqm
+
+. mqrc -2009 error
+- if you do not close the Toolkit and stop the queue manager
+- stop the queue manager and the Toolkit, and then restart both.
+
+. mqrc -2397
+- if dont pass the password when starting a toolkit. (if created jks key repository with password)
+. where do we find out internal errorstar
+- /var/mqm/errors/AMQERROR*.log
+
+. if the Qmgr is not known for cause
+- /var/mqm/errrors
+- it contains FDC files and logs
+	AMQnnnnn.mm.FDC
+	- id of process
+	- sequence number
+
+. if the Qmgr is known
+- /var/mqm/qmgrs/Qmgr.name/errors
+
+		
+Qmgr cluster
+- do not provide automatic detection of Qmgr failure
+- do not provide automatic triggering of Qmgr restart or failure.
+
+HA Cluster
+- features to reduce fail-over
+
+Multi instance Qmgr
+- if the active instance fails, the multi instance restarts automatically on standby.
+- can create multi instance Qmgr on any of the non-Z/OS platforms from V7.0.1
+
+cluster workload management
+- the message will be routed to clustered queue in round robin fashion algorithm. 
+
+
+Mainframe (Z/OS)
+#TSO CSQOREXX | CSQORE77
+	1.DISPLAY		2.DEFINE
+	3.ALTER		5.PERFORM
+	6.START		7.STOP
+	8.COMMAND
+
+
+
+Scripts
+
+Backup of Qmgr
+#!/bin/bash
+if [-s save$1.tst]; then
+	if [ -a save$1.old ]; then
+	rm save$1.old
+	fi
+	if [ -a save$1.tst ]; then
+	mv save$1.tst save$1.old
+	fi	
+else
+fi
+/opt/mqm/bim/dmpmqcfg -m $1 -a >save$1.tst
+if [ -s save$1.tst ]; then
+	if [ -a saveqmgr.ftp ]; then
+	rm saveqmgr.ftp
+	fi
+	echo user
+	echo “csx/z_ftp” zftp >saveqmgr.ftp
+	echo “cd Midware/Mqseries/Qmbackup/$1 >>saveqmgr.ftp
+	echo put “save$1.tst” “saveqmgr.tst” >>saveqmgr.ftp
+	ftp -d -n tjax2199web <saveqmgr.ftp
+	if [ -a saveqmgr.ftp ]; then
+	rm saveqmgr.ftp
+	fi
+	else
+	echo “Qmgr is running”
+fi
+
+
+Qmgr will startup when system startup
+#!/usr/bin/bash
+if [ ! “$1” ]; then
+	exit 1
+fi
+D ='date'
+h ='hostname'
+case “$1” in
+start)
+	su -mqm -c “/expert/home/mqm/startmqmHA QUX1”
+	;;
+stop)
+	su -mqm -c “/expert/home/mqm/stopmqmHA QUX1”
+	;;
+esac
+
+startmqmHA
+startmqm -x $1
+
+
+
+stopmqmHA
+endmqm -s $1
+endmqm -x $1
+
+
+MQ Questionnaire 
+
+Q. What is MQ and what does it do? 
+Ans. MQ stands for MESSAGE QUEUEING. It is a middleware for commercial 
+messaging and queuing. MQ speeds the implementation of distributed applications by simplifying the application development and test. WebSphere MQ allows application programs to use message queuing and to participate in message-driven processing. Application programs can communicate with each other across network of unlike components in different platforms by using the appropriate message queuing software products. 
+
+Q. What is Message driven process? 
+Ans. When messages arrive on a queue, they can automatically start an application using triggering. If necessary, the applications can be stopped when the message (or messages) have been processed. 
+
+Q. What is Message Queuing? 
+Ans. Message Queuing is a method of program-to-program communication. 
+Programs within an application communicate by writing and retrieving application specific data (messages) to/from queues without having a private, dedicated, logical connection to link them. 
+
+Q. What is Messaging? 
+Ans. Messaging means that the programs communicate with each other by sending data in messages and by not calling each other directly. 
+
+Q. What is Queuing? 
+Ans. Queuing means that programs communicate through queues. 
+
+Q. What are advantages of the MQ? 
+Ans. 1. Integration. 
+2. Asynchrony 
+3. Assured Delivery 
+4. Scalability. 
+
+Q. How does it support the Integration? 
+Ans. MQ is independent of the Operating System which we use i.e. it may be 
+Windows, Solaris, and AIX. MQ uses different communication protocols (i.e. TCP/IP, LU6.2, SNA, Net BIOS) MQ API are written in different programming languages. It is not required that both the sender and receiver programs should be running on the same platform. By the above properties, we can say MQ supports integration. 
+
+
+
+
+8. What is Asynchrony? 
+Ans. With message queuing, the exchange of messages between the sending and 
+receiving programs is independent of time. This means that the sending and receiving application programs are decoupled; the sender can continue processing without  having to wait for the receiver to acknowledge receipt of the message. The target application does not even have to be running when the message is sent. It can retrieve the message after it is has been started. 
+
+9. What is Assured Delivery? 
+Ans: Using MQ series, the data is not lost in transmission also doesn’t get duplicated. Data is guarantee delivered to the destination and also the duplicated data gets discarded. This is functionality is Assured Delivery. 
+10. How MQ supports Scalability. 
+Ans: Using MQ, we can integrate new systems into the existing network with a minimal interruption to the service i.e., the time and effort required for this administration will be very less. This tells us that MQ supports Scalability. 
+
+11. What are the hardware and Software requirements for MQ Installation in 
+AIX? 
+Ans. WebSphere MQ for AIX, V5.3 runs on any machine that supports the AIX V4.3.3 PowerPC® 32–bit, or AIX® V5.1 Power 32-bit only operating system. 
+Disk Storage: Typical storage requirements are as follows: 
+
+Server installation: 50 MB 
+Client installation: 15 MB 
+Data storage (server): 50 MB 
+Data storage (client): 5 MB. 
+
+Software Requirements: 
+Operating system: The operating systems supported by WebSphere MQ for AIX, 
+V5.3 are: 
+1. AIX V4.3.3, with PTF U472177, running in a 32-bit environment, on 32 or 64 bit hardware. 
+
+2. AIX V5.1, with PTFs U476879, U477366, U477367 and U477368, and APAR fix 
+IY29345 running 32-bit kernel running on 32 or 64 bit hardware. 
+
+3. AIX V5.1, with PTF U476879, U477366, U477367 and U477368, and APAR fix 
+IY29345 running 64-bit kernel running on 64-bit hardware. Connectivity The network protocols supported by WebSphere MQ for AIX, V5.3 are: 
+1. TCP/IP 
+2. SNA LU 6.2. 
+Databases: DB2 7.1, 7.2 , Oracle 8i and 9i , Sybase v12 or v12.5 
+Java: If you want to use the Java Messaging Support, you need the Java
+Runtime Environment Version 1.3 or later. 
+
+
+
+Q. What is a Message and what does it contain? 
+Ans: A message is a string of bytes that is meaningful to the applications that use it. Messages are used to transfer information from one application program to another (or between different parts of the same application). The applications can be running on the same platform, or on different platforms. 
+
+WebSphere MQ messages have two parts: 
+1. The application data: The content and structure of the application data is defined by the application programs that use it. It contains the actual information to be sent. 
+2. A message descriptor: The message descriptor is the message header that 
+identifies the message and contains additional control information, such as the type of message and the priority assigned to the message by the sending application. WebSphere MQ defines the format of the message descriptor. 
+
+
+Q. What is the Max Length of the message does MQ support? 
+Ans: The default maximum message length is 4 MB, although you can increase this to a maximum length of 100 MB (where 1 MB equals 1 048 576 bytes). 
+
+Q. What are the different Message types? 
+ANS: MQSeries knows four types of messages: 
+Datagram: A message containing information for which no response is expected. 
+Request: A message for which a reply is requested. 
+Reply: A reply to a request message. 
+Report: A message that describes an event such as the occurrence of an error or a confirmation on arrival or delivery. 
+
+Q. Differentiate between Persistent and Non-Persistent Messages. What is 
+the effect of using Persistent messages? 
+Ans: Persistent messages are written to system logs to survive system failures, so they are recovered after the system failure and they will reach the destination in any circumstances. Non-Persistent messages cannot be recovered after system failure and also even after a system restart. 
+Persistent messages are usually logged. Logging messages reduces the 
+performance of your application, so use persistent messages for essential data only. If the data in a message can be discarded if the queue manager stops or fails, use a non-persistent message. 
+
+Q. Mention all the attributes of the Message Descriptor. 
+Ans: 1) Version 2) Message ID/Correlation ID 3) Persistent/ Non-Persistent 
+4) Priority 5) Date and Time 6) Lifetime of a message 7) Return address 8) Format 9) Sender application and type 10) Report options/Feedback 11) Backout Counter 12) Segmenting/Grouping Information. 
+
+Q18. What is a Distribution List? 
+Ans: A distribution list is used to send a message to more than one destination queue with one MQPUT API call. A distribution list can be a file that is read at the time an application starts. It can be modified any time. It contains a list of queue names and the queue managers that own them. A message sent to multiple queues belonging to the same queue manager is sent over the network only once and so reduces network traffic. The receiving queue manager replicates the messages and puts them into the 
+destination queues. This function is called late fan-out. 
+
+Q. What is Queue? 
+Ans: A queue is a data structure to store messages. Each queue is owned by a queue manager. The queue manager is responsible for maintaining the queues and for storing all the messages, which receives onto the appropriate queues. 
+
+Q.What are the Different Types Of Queues? 
+Ans: Queues can be characterized by the way they are created: 
+1. Predefined queues are created by an administrator using the appropriate MQSC or PCF commands. Predefined queues are permanent; they exist independently of the applications that use them and survive after MQ restarts. 
+2. System Default Queues are queues existed in the system by default. 
+These queues contain the initial definitions of the queues for your system. 
+When a new queue is created the queue manger copies the definition from the 
+appropriate system default queue. 
+
+Q. Explain the 13 MQ API calls? 
+Ans: Application programs send and receive messages using 13 MQI calls. 
+MQOPEN: It is used to open the required Queue. 
+MQPUT: It is used to put the message in to the required Queue. 
+MQGET: It is used to get the message from the required Queue. 
+MQPUT1: It performs the put, browse and get application at a time on a single queue. 
+MQCLOSE: It closes the connection with the Queue. 
+MQCONN: This command used to connect an application to the QueueManager 
+MQDISC: This is used to disconnect the application with the Queue manager. 
+MQCONNX: This command used to connect an application to the QueueManager and allows connection options to be specified to control the way the call works. 
+MQSET: This is used to change the attributes of an object. 
+MQINQ: This call returns an array of integers and a set of character strings containing the attributes of the object. 
+MQBEGIN: This call begins a unit of work which the queue manager coordinates and can involve external resource mangers. 
+MQBACK: This call indicates to the queue manager that all the message gets and puts that have occurred since the last sync point are to be backed out. 
+MQCMIT: This call indicated to the queue manager that the application has reached a sync point, and all the message gets and puts that have occurred since the last sync point are to be made permanent. 
+
+Q.What is the Algorithm followed in retrieving the Messages from the 
+Queue? 
+Ans: 1. First-in-first-out (FIFO). 
+2. Message priority, as defined in the message descriptor. Messages that have the same priority are retrieved on a FIFO basis. 
+3. A program request for a specific message. 
+
+Q.What are the Objects used in Web sphere MQ? 
+Ans: 1.QueueManager 
+2. Queues 
+3. Channels 
+4. Process definitions 
+5. Namelist. 
+
+Q.Wbat is the Default port number for MQ QueueManager? 
+Ans: 1414 
+
+Q. Mention the Different Types of MQ Queues? 
+Ans: There are ten types of Queues Available in Websphere MQ. 
+
+
+Local queue: A queue is local if it is owned by the queue manager to which the application program is connected. All queues are local queues in the sense that each queue belongs to a queue manager and, for that queue manager; the queue is a local queue. 
+
+Remote queue: A queue is “remote” if it is owned by a different queue manager. A remote queue definition is the local definition of a remote queue. A remote queue is not a real queue. It is a structure that contains some of the characteristics of a queue hosted by a different queue manager. Remote queues are associated with a transmission queue. 
+
+Transmission Queue: This is a local queue with a special purpose. A remote queue is associated with a transmission queue. Transmission queues are used as an intermediate step when sending messages to queues that are owned by a different queue manager. Typically, there is only one transmission queue for each remote queue manager (or machine). All messages written to queues owned by a remote queue manager are actually written to the transmission queue for this remote queue manager. The messages will then be read from the transmission queue and sent to the remote queue manager. 
+
+Alias queue: Alias queues are not real queues but definitions. They are used to assign different names to the same physical queue. This allows multiple programs to work with the same queue, accessing it under different names and with different attributes. 
+
+Initiation Queue: An initiation queue is a local queue to which the queue manager writes a trigger message when certain conditions are met on another local queue, for example, when a message is put into an empty message queue or in a transmission queue. 
+
+Reply-to-Queue: This queue sends the reply message to the requested queue. So, the request message should contain return address. The name of the queue together with the name of the queue manager is stored in the message header. 
+
+
+Dead-Letter-Queue: When a queue manager cannot able to delivery messages, all those messages will be placed in the dead-letter-queue. This queue is repository for all messages that cannot be delivered. Model queue: A model queue is not a real queue. It defines a set of queue attributes that are used as a template for creating a dynamic queue. 
+
+Dynamic queues: Dynamic queues are created when an application issues an 
+MQOPEN request specifying the name of a model queue. The queue is created based on a template queue definition of a model queue. Dynamic queues can be: 
+• Temporary queues that do not survive queue manager restarts 
+• Permanent queues that do survive queue manager restarts 
+
+Cluster Queue: A cluster queue is a local queue that is known throughout a cluster of queue managers. Any queue manager that belongs to a cluster can send messages to it without the need of a remote definition or defining channels to queue manager. Repository Queue: These queues are used in conjunction with clustering and hold either a full or partial repository of queue managers and queue manger objects in a cluster of queue mangers. 
+
+Q. How can you define Queues in MQ? 
+Ans: Queues are defined to WebSphere MQ using: 
+1. The MQSC command “DEFINE” 
+2. The PCF command “Create Queue” 
+
+Q. What is Process Definition and what are the attributes does it contain? 
+Ans: A process definition object defines an application that starts in response to a trigger event on a WebSphere MQ queue manager. The process definition attributes include the application ID, the application type, and data specific to the application. 
+
+Q. What is channel and mention different types of channels in MQ? 
+Ans: Channels are objects that provide a communication link from one queue manager to another. Channels are used in distributed queuing to move messages from one queue manager to another (queue managers on the same or different platforms). They shield applications from the underlying communications protocols. Different types of Channels: 
+
+1) Message Channels: A message channel connects two queue managers via 
+message channel agents (MCAs). Such a channel is unidirectional. It comprises two message channel agents, a sender and a receiver, and a communication protocol. An MCA is a program that transfers messages from a transmission queue to a communication link, and from a communication link into the target queue. Some of the message channels are: 
+
+1. Sender-Receiver Channels 
+2. Requester-Server Channels 
+3. Cluster Sender – Cluster Receiver Channels 
+
+
+2) MQI Channels: A Message Queue Interface (MQI) channel connects an MQSeries client to a queue manager in its server machine. Clients don’t have a queue manager of their own. An MQI channel is bi-directional. Some of the MQI channels are: 
+
+1. Client Connection channels 
+2. Server Connection Channels. 
+
+Q. What is a Queue Manager? Explain the functions of it. 
+Ans: Queue Manger is the run-time program of the MQ Series. The functions of the queue manger can be summarized as follows. 
+• It manages queues and messages for application programs. 
+• It provides an application programming interface, the Message Queue Interface (MQI) for communication with applications. 
+• It uses existing networking facilities to transfer messages to other queue managers when necessary. 
+• It coordinates updates to databases and queues using a two-phase commit. Gets and puts from/to queues are committed together with SQL updates, or backed out if necessary. 
+• It segments messages (if necessary) and assembles them. It also can group 
+messages and send them as one physical message to their destination where they are automatically disassembled. 
+• It can send one message to more than one destination with one API call using a user-defined dynamic distribution list, thus reducing network traffic. 
+• It provides additional functions that allow administrators to create and delete queues, alter the properties of existing queues, and control the operation of the queue manager. 
+
+Q.What is Message Channel agent (MCA)? 
+Ans: A message channel agent (MCA) is a program that controls the sending and receiving of messages. There is one message channel agent at each end of a channel. One MCA takes messages from the transmission queue and puts them on the communication link. The other MCA receives messages and delivers them onto a queue on the remote queue manager. 
+
+A message channel agent is called as caller MCA if it initiated the communication; otherwise it is called a responder MCA. 
+
+Q.What are attributes required for the Sender Channel? 
+Ans: 1. The Name of the Channel 
+2. The Connection name 
+3. Transmission Queue Name 
+
+Q.What is the attributes required for the Remote Queue Definition? 
+Ans: 1. Name of the Queue 
+2. Transmission Queue Name. 
+3. Remote QueueManager name 
+4. Remote Local Queue Name 
+
+
+Q. What is Triggering? 
+Ans: WebSphere MQ enables you to start an application automatically when certain conditions on a queue are met. For example, you might want to start an application when the number of messages on a queue reaches a specified number. This facility is called triggering. 
+
+Q. Explain the different types of Triggering? 
+Ans: There are three types of triggering 
+1. FIRST: 
+2. EVERY 
+3. DEPTH. 
+
+Q. What is Trigger Monitor? 
+Ans: A trigger monitor is usually a continuously running program which process the initiation queue. When a trigger message arrives on an initiation queue, the trigger monitor retrieves that message. It uses information in the message to issue a command to start the application that is to process the message on the application queue. A channel initiator is an example of a special type of trigger monitor for message channel agents. 
+
+Q.What is Channel initiator? 
+Ans: A channel initiator acts as a trigger monitor monitoring the initiation queue used to start channels. When a message arrives on a transmission queue that satisfies the triggering criteria for that queue, a message is sent to the initiation queue, triggering the channel initiator to start the appropriate sender channel. You can also start server channels in this way if you specified the connection name of the partner in the channel definition. This means that channels can be started automatically, based upon messages arriving on the appropriate transmission queue. 
+
+Q. What are Listeners? 
+Ans: Listeners are the processes that accept network requests from other queue managers or client applications and start associated channels. Once accepted, a listener starts the associated receiver or server connection channels to allow the queue manager to receive the messages. 
+
+Q. What is Cluster? 
+Ans: A cluster is a network of queue managers that are logically associated in such a way that the queue managers can communicate directly with one another over a single network, without the need for transmission queue, channel, and remote queue definitions. 
+
+Q.What are the advantages of clustering? 
+Ans: 1) It reduces the system administration. 
+2) It improves availability and workload balancing. 
+3) It reduces the errors in the definitions. 
+
+Q.How many number of Full Repository Queue Managers are required for 
+creating a cluster. What is the difference between full and partial 
+repositories? 
+Ans: In each cluster you must select at least one, preferably two, or possibly more of the queue managers to hold full repositories. A cluster can work quite adequately with only one full repository but using two improves availability. Every cluster has at least one (preferably two) queue managers holding full repositories of information about the queue managers, queues, and channels in a cluster. These repositories also contain requests from the other queue managers in the cluster for updates to the information. 
+
+The other queue managers each hold a partial repository, containing information about the subset of queues and queue managers with which 
+they need to communicate. 
+
+Q. Where does the information about the messages of a Queue manager 
+are stored when they are in cluster? 
+Ans: Each queue manager stores its repository information in messages on a queue called SYSTEM.CLUSTER.REPOSITORY.QUEUE. The queue managers exchange 
+repository information in messages on a queue called SYSTEM.CLUSTER.COMMAND.QUEUE. 
+
+Q. What are the components of a cluster? 
+Ans: The components of a cluster are 
+1) Queue managers and repositories 
+2) Cluster queues 
+3) Cluster transmission queue 
+4) Cluster channels 
+5) Auto-definition of remote queues 
+6) Auto-definition of channels 
+
+Q.What is MQ Client? 
+Ans: A WebSphere MQ client is a component that allows an application running on a system to issue MQI calls to a queue manager running on server system. The output from the call is sent back to the client, which passes it back to the application. 
+
+Q.What is MQ Server? 
+Ans: A WebSphere MQ server is a queue manager that provides queuing services to one or more clients. All the WebSphere MQ objects, for example queues, exist only on the queue manager machine (the WebSphere MQ server machine), and not on the client. A WebSphere MQ server can also support local WebSphere MQ applications. 
+
+Q. How can a Client connect to a Remote Server? 
+Ans: The client can establish a connect with the Server using the command 
+SET MQSERVER=SYSTEM.ADMIN.SVRCONN/TCP/IPADDRESS (PORT NO) 
+Here SYSTEM.ADMIN.SVRCONN is the Default server connection channel used to 
+connect to the server. TCP is the protocol used. IPADDRESS is the IP address of the server PORT: Port no is the no on which the QueueManager is running 
+
+Q.How can you make the existing Queue Manager as a default QueueManager? 
+Ans: On Windows systems, use the WebSphere MQ Services snap-in to display the properties of the queue manager, and check the Make queue manager the default box. You need to stop and restart the queue manager for the change to take effect. 
+
+Q.Where are the backup files are present after creating the 
+QueueManager? 
+Ans: Windows systems: If you use WebSphere MQ for Windows NT and Windows 
+2000, configuration information is stored in the Windows Registry. 
+
+UNIX Systems: 1. When you install the product, the WebSphere MQ 
+configuration file (mqs.ini) is created. It contains a list of queue managers that is updated each time you create or delete a queue manager. There is one mqs.ini file per node. 
+
+2. When you create a new queue manager, a new queue manager configuration 
+file (qm.ini) is automatically created. This contains configuration parameters for the queue manager. 
+
+Q. What is the command for creating the Queue manger? 
+Ans: crtmqm QMName 
+
+Q.What is the command used for starting the QueueManager? 
+Ans: strmqm QMName 
+
+Q.What is the command used for stopping the Queuemanager?
+Ans: endmqm –w QMName
+
+The command waits until all applications have stopped and the queue manager 
+has ended. 
+
+endmqm –i QMName 
+This type of shutdown does not wait for applications to disconnect from the queue manager. 
+Q.What is the command used to delete the QueueManager? 
+Ans: dltmqm QMName 
+
+Q. What is the use of MQSC Commands? Mention the different MQSC 
+Commands. 
+Ans: MQSC commands are used to manage queue manager objects, including the 
+queue manager itself, clusters, channels, queues, namelists, process definitions, and authentication information objects. The following are the distinct MQSC commands 
+ALTER 
+CLEAR 
+DEFINE 
+DELETE 
+DISPLAY 
+END 
+PING 
+RESET 
+REFRESH 
+RESOLVE 
+RESUME 
+START 
+STOP 
+SUSPEND 
+
+Q.Is the MQSC attributes are Case sensitive? 
+Ans: MQSC commands, including their attributes, can be written in uppercase or lowercase. Object names in MQSC commands are folded to uppercase (that is, QUEUE and queue are not differentiated), unless the names are enclosed within single quotation marks. If quotation marks are not used, the object is processed with a name in uppercase. 
+
+Q.How can we write the MQSC commands that have too many parameters? 
+Ans: For commands that have too many parameters to fit on one line, use 
+continuation characters to indicate that a command is continued on the following line: 
+1. A minus sign (−) indicates that the command is to be continued from the start of the following line. 
+2. A plus sign (+) indicates that the command is to be continued from the first nonblank character on the following line. 
+
+Q.What is the Max size that Queues support in MQ v5.3? 
+Ans. They support around 2GB of Size 
+
+Q.How can u create a Transmission Queue from a local Queue? 
+Ans. Change the usage attribute from normal to Transmission 
+
+Q.Define a Local Queue LQ using the MQSC Commands in the QM QM1 
+Ans: runmqsc QM1 
+Define qlocal (LQ) 
+
+Q.Display the attributes of the QueueManager QM1? 
+Ans: runmqsc QM1 
+Display qmgr 
+
+Q. Explain the concept of Logging. 
+Ans: Websphere MQ records all significant changes to data controlled by queue manager in a log. This includes the creation and deletion of objects, all persistent message updates, all transaction states, any changes to object attributes, and channel activities. Therefore, the log contains the information you need to recover all updates to message queues by: 
+• keeping records of changes to the queue manager. 
+• Keeping records of queue updates for use by the restart process. 
+• Enabling you to restore data after a hardware or software failure. 
+• Each time a WebSphereMQ object changes, information is written to a log 
+before the changes become visible. 
+
+Q. Explain the WebSphere MQ Log structure. 
+Ans: A WebSphereMQ log consists of two components: 
+• An active log file. 
+• A log control file. 
+An active log is a set of log files that contain the data being recorded. You can define the number and size, or take the system default of 3 files. The log records are written to a log data set called the active log. The name and size of the active log data set is held in a data set called the bootstrap data set (BSDS). When the active log data set 
+fills up, the queue manager switches to another log data set so that logging can continue, and copies the content of the full active log data set to an archive log data set. When an active log is filled, the log data is off-loaded to an archive log, and the active log data set is available for reuse. The log control file (amqhlctl.lfh) contains the information needed to monitor the use of log files, such as their size and location, the name of the next available file, and so on. 
+
+Q. Explain the MQ Log Configuration. 
+Ans: 1) Log Files: 
+When you create a queue manager, the number of log files you define is the number of primary log files allocated. If you do not specify a number, the default value is used. 
+Primary log files: The default value is 3, the minimum is 2, and the maximum is 62. LogPrimaryFiles=3 | 2-62 
+Secondary log files: The default value is 2, the minimum is 1, and the maximum is LogSecondaryFiles=2 | 1-61 
+The total number of primary and secondary log files must not exceed 63, and must not be less than 3. 
+
+2) Log File Size : 
+LogFiles=number 
+The log data is held in a series of files called log files. The log file size is specified in units of 4kb s. 
+
+For WebSphereMQ for UNIX systems, the default number of log file s is 1024, giving a log file size of 4Mb. The minimum number of log file s 64 and the maximum is 16384. 
+
+For WebSphereMQ for Windows NT / 2000, the default number of log file s is 256, giving a log file size of 1Mb. The minimum number of log file s is 32 and the maximum is 4095. 
+
+3) Log File Type: 
+LogType=CIRCULAR|LINEAR 
+The LogType attribute is used to define the type to be used. The default is CIRCULAR. You cannot change the logging method after a queue manager has been created. 
+
+3) Log Buffers : LogBuffers=17 | 4-32 
+The amount of memory allocated to buffer records for writing is configurable. The size of the buffers is specified in units of 4kb s. The minimum number of buffers is 4 and the maximum is 32. Larger buffers lead to higher throughput, especially for larger messages. The default number of buffer s is 17, equating to 68kb. 
+
+
+4) Log File path: 
+LogDefaultPath=directory_name 
+You can specify the directory in which a queue manager's log files reside. The directory should exist on a local device to which the queue manager can write (i.e. the user id that the queue manager is running under has write access) and, preferably, should be on a different drive from the message queues. Specifying a different drive gives added protection in case of system failure. The default is: 
+Windows: C:\Program Files\IBM\WebSphere MQ\log\qmgr 
+UNIX: /var/mqm/log 
+
+Q. What are the Different Logging Methods available? 
+Ans: There are two different types available 
+
+1. Circular: The circular logging is used for restart recovery. It is the default logging method. Circular is used in Development and Testing Queues. Circular logging keeps all restart data in a ring of log files. Logging fills the first file in the ring, and then moves on to the second and so on, until all the files are full. It then goes back to the first file in the ring and starts. This continues as long as the product is in use, and 
+has the advantage that you never run out of log files. 
+
+2. Linear: Linear logging gives you both restart recovery and media recovery. It is used in Production. Linear logging keeps the log data in a continuous sequence of files. Space is not reused, so you can always retrieve any record logged from the time that the queue manager was created. As disk space is finite, you might have to think about some form of archiving. It is an administrative task to manage your disk space 
+for the log, reusing or extending the existing space as necessary. 
+
+Circular logging keeps data in a ring of log files. When the last log is full it overwrites the first one. Linear logging keeps the log data in a continuous sequence of files. With circular logging, you only get stop and restart capability for a healthy queue manager. WMQ objects are not written to circular logs. To restart a queue manager if objects have been damaged or lost, you also need media recovery. In order to perform media recovery, the queue manager must have written media images of WMQ objects in the logs. 
+
+Q. Explain about Error Log Files in webSphere MQ. 
+Ans: After a queue manager is created, three error log files are created when they are needed by the queue manager. These files have the same name as the SYSTEM ones, that is AMQERR01, AMQERR02, and AMQERR03, and each has a capacity of 256 KB. The files are placed in the errors subdirectory of each queue manager that you create, that is /QIBM/UserData/mqm/qmname/errors. As error messages are generated, they are placed in AMQERR01. When AMQERR01 gets bigger than 256 KB, it is copied to AMQERR02. Before the copy, AMQERR02 is copied to AMQERR03.LOG. The previous contents, if any, of AMQERR03 are discarded. The latest error messages are thus always placed in AMQERR01, the other files being used to maintain a history of error messages. 
+All messages relating to channels are also placed in the appropriate queue manager's errors files, unless the name of their queue manager is unknown or the queue manager is unavailable. When the queue manager name is unavailable or its name cannot be determined, channel-related messages are placed in the &SYSTEM errors subdirectory. 
+
+Q. How the log file size is calculated. 
+Ans : The size of the log is determined by the by the following log configuration parameters: 
+• LogFiles: The sizes of each primary and secondary log file in units of 
+4 s. 
+• LogPrimaryFiles: The number of pre-allocated primary log files. 
+• LogSecondaryFiles: The number of secondary log files that can be created for use when the primary log files are full. 
+• number and size of the persistent messages the queue manager needs to 
+handle. 
+
+Q.What is Intercommunication? 
+Ans: In WebSphere MQ, intercommunication means sending messages from one 
+queue manager to another. The receiving queue manager could be on the same 
+machine or another; nearby or on the other side of the world. It could be running on the same platform as the local queue manager, or could be on any of the platforms supported by WebSphere MQ. This is called a distributed environment. 
+WebSphere MQ handles communication in a distributed environment such as this using Distributed Queue Management (DQM). 
+The local queue manager is sometimes called the source queue manager and the remote queue manager is sometimes called the target queue manager or the partner queue manager. 
+
+Q.What is the Objects required for the DQM? 
+Ans: On source QueueManager: 
+1. Transmission Queue 
+2. Remote queue definition. 
+3. Dead Letter Queue (recommended) 
+4. Sender Channel 
+
+On Target QueueManager 
+1. Local Queue 
+2. Dead Letter Queue 
+3. Receiver Channel 
+
+Q.What is the attribute used to by the Message length? 
+Ans: MaxMsgLength 
+
+Q. How many characters required for creating names of the MQ objects? 
+Ans: For MQ Channels it is 20 Characters. 
+For remaining objects it is 48 characters. 
+
+
+Q.What is the command used for the running trigger monitor? 
+Ans: Server side: runmqtrm –m QMName –q Initiation QueueName 
+Client side : runmqtmc –m QMName –q Initiation QueueName 
+
+Q.What is the command used for creating the listener? 
+Ans: crtmqlsr -t tcp -m QMNAME -p portno (MQ V 5.3) 
+RUNMQSC <qmgrname> (MQ V 6.0) 
+DEFINE LISTENER(LSR) TRPTYPE(TCP) PORT(1414) CONTROL(QMGR) 
+
+Q.What is the commands used for running listener? 
+Ans: runmqlsr -t tcp -m QMNAME -p portno (MQ V 5.3) 
+RUNMQSC <qmgrname> 
+START LISTENER(LSR) (MQ V 6.0) 
+
+Q72.What is command used to perform task on the MQ services? 
+Ans: amqmdain 
+
+Q.What are commands used on the Command server? 
+Ans: 1. strmqcsv: to start the command server 
+2. dspmqcsv: to display the command server 
+3. endmqcsv: To end the command server. 
+
+Q. Is there is any chance for the Message loss? 
+Ans: If the target queue manager doesn’t contain the dead letter queue defined and if the messages are running on a fast channel and of non-persistent, then there is a chance of the message loss. 
+
+Q.What is the command that is used to provide authorization for the 
+clients? 
+Ans: setmqaut -m QMName -t queue -n Queuename -p GUEST +all 
+
+Q. What are the common errors you get in DQM? 
+Ans: mqrc 2058: MQRC_Q_MGR_NAME_ERROR 
+mqrc 2059: MQRC_Q_MGR_NOT_AVAILABLE. 
+mqrc 2033: MQRC_NO_MSG_AVAILABLE. 
+mqrc 2085: MQRC_UNKNOWN_OBJECT_NAME. 
+mqrc 2009: MQRC_CONNECTION_BROKEN. 
+mqrc 2043: MQRC_OBJECT_TYPE_ERROR. 
+mqrc 2086: MQRC_UNKNOWN_OBJECT_Q_MGR. 
+mqrc 2035: MQRC_NOT_AUTHORIZED. 
+
+Q.What are different modes in which an application can connect to a 
+Queuemanager? 
+Ans: 1.Binding mode: In binding mode, also known as server connection, the 
+communication to the queue manager utilizes inter-process communications. One of the key factors that should be kept in mind is that binding mode is available only to programs running on the MQSeries server that hosts the queue manager. A program using binding mode will not run from an MQSeries client machine. Binding mode is a fast and efficient way to interact with MQSeries. Certain facilities, such as XA transaction co-ordination by queue manager, are available only in binding mode. 
+2. Client Connection: Client connection uses a TCP/IP connection to the MQSeries Server and enables communications with the queue manager. Programs using client connections can run on an MQSeries client machine as well as on an MQSeries server machine. Client connections use client channels on the queue manager to communicate with the queue manager. The client connection does not support XA transaction co-ordination by the queue manager. 
+
+Q.What are the different types of messaging systems used by JMS? 
+Ans: JMS applications use either the point-to-point (PTP) or publish/subscribe style of messaging. 
+Point-to-Point: Point-to-point messaging involves working with queues of messages. 
+The sender sends messages to a specific queue to be consumed normally by a single receiver. In point-to-point communication, a message has at most one recipient. A sending client addresses the message to the queue that holds the messages for the intended (receiving) client. 
+
+Publish/Subscribe: In contrast to the point-to-point model of communication, the publish/subscribe model enables the delivery of a message to multiple recipients. A sending client addresses, or publishes, the message to a topic to which multiple clients can be subscribed. There can be multiple publishers, as well as subscribers, to a topic. 
+
+Q.What are different Channel status? 
+Ans: Channel Status: 
+1. Inactive 
+2. Current: 
+	a. Stopped 
+	b. Starting 
+	c. Retrying 
+3. Active: 
+	(i). Initializing 
+	(ii). Binding 
+	(iii). Requesting 
+	(iv). Running 
+	(v). Paused 
+	(vi). Stopping. 
+
+Q80. Is It Possible to use one transmission Queue for the multiple message 
+channels? 
+Ans: It is possible to define more than one channel per transmission queue, but only one of these channels can be active at any one time. This is recommended for the provision of alternative routes between queue managers for traffic balancing and link failure corrective action. A transmission queue cannot be used by another channel if the previous channel to use it terminated leaving a batch of messages in-doubt at the sending end. 
+
+Q.What is BATCH HEARTBEAT INTERVAL? 
+Ans: The batch heartbeat interval allows a sending channel to verify that the receiving channel is still active just before committing a batch of messages, so that if the receiving channel is not active, the batch can be backed out rather than becoming in- doubt, as would otherwise be the case. By backing out the batch, the messages remain available for processing so they could, for example, be redirected to another channel. 
+
+Q.What is Keep Alive Interval? 
+Ans: The Keep Alive Interval parameter is used to specify a time-out value for a channel. The Keep Alive Interval parameter is a value passed to the communications stack specifying the Keep Alive timing for the channel. It allows you to specify a different keep alive value for each channel. The value indicates a time, in seconds, and must be in the range 0 to 99999. 
+
+Q.What is LONG Retry count? 
+Ans: Specify the maximum number of times that the channel is to try allocating a session to its partner. If the initial allocation attempt fails, the short retry count number is decremented and the channel retries the remaining number of times. 
+
+Q.What is the command used to test whether the channel is active or not? 
+Ans: runmqsc QMName 
+Ping channel (channel name). 
+
+Q. What are the commands that are used on client side for putting and 
+getting messages from a queue? 
+Ans: amqsputc –q Queuename –m QMName. 
+amqsgetc –q Queuename –m QMName. 
+ 
+Q.What is the Default max Queue depth? 
+Ans: 5000. 
+
+Q.What are the administrative commands that are used in Publish and 
+Subscribe? 
+Ans: The strmqbrk command is used to start a broker. The first time this command is run on a queue manager, all the relevant MQSeries objects are automatically created. 
+
+strmqbrk -m MYQMGRNAME 
+The dspmqbrk command is used to check the status of the broker. Possible states are: starting, running, stopping, quiescing, not active and ended abnormally. 
+
+dspmqbrk -m MYQMGRNAME 
+The endmqbrk command is used to stop a broker. There are two options: -c requests a controlled shutdown (default), -i requests an immediate shutdown. 
+
+endmqbrk -i -m MYQMGRNAME 
+
+Q.What is the algorithm that is followed by MQ in clustering? 
+Ans: WebSphere MQ uses a workload management algorithm that uses a round- 
+robin routine to select an available queue manager to route a message to destination. 
+
+Q.What is multiple hoping? 
+Ans: If there is no direct communication link between the source queue manager and the target queue manager, it is possible to pass through one or more intermediate queue managers on the way to the target queue manager. This is known as a multiple hoping. 
+
+Q.What are the platforms does MQ Client support? 
+Ans: 
+WebSphere MQ for AIX 
+WebSphere MQ for HP-UX 
+WebSphere MQ for iSeries 
+WebSphere MQ for Solaris 
+WebSphere MQ for Windows 
+WebSphere MQ for z/OS 
+
+Q.What are the Hardware requirements for Websphere MQ client? 
+Ans: A WebSphere MQ client can run on Windows on any Intel 486 processor based IBM PC machine or equivalent that can run Windows 98 or Windows NT® 4.0. There must be enough random access memory (RAM) and disk storage for the programming prerequisites (below), the WebSphere MQ client, the access methods, and the application programs. 
+
+Q.What are software requirements for Websphere MQ client? 
+Ans: The following are prerequisites for WebSphere MQ applications running on a Windows client. Minimum supported software levels are as follows. 
+Microsoft Windows NT, Version 4 compatible, Windows 98 to include TCP/IP, NetBIOS, SNA LU 6.2, and SPX. 
+
+Q.What is Security service and which security services that IBM MQ Uses? 
+Ans: Security services are the services within a computer system that protect its resources. The Security services that MQ uses are 
+1. Identification and authentication. 
+2. Access control. 
+3. Confidentiality. 
+4. Data integrity. 
+5. Non-repudiation. 
+
+Q.What is Security Mechanisms?’ 
+Ans: Security mechanisms are technical tools and techniques that are used to implement security services. A mechanism might operate by itself, or in conjunction with others, to provide a particular service. Examples of common security mechanisms are: 
+1. Access control lists 
+2. Cryptography 
+3. Digital signatures 
+
+Q.What is Identification and Authentication? 
+Ans: Identification is being able to identify uniquely a user of a system or an application that is running in the system. Authentication is being  able to prove that a user or application is genuinely who that person or what that application claims to be. 
+ 
+Q.What does access control do? 
+Ans: The access control service protects critical resources in a system by limiting access only to authorized users and their applications. It prevents the unauthorized use of a resource or the use of a resource in an unauthorized manner. 
+
+Q.What is confidentiality? 
+Ans: The confidentiality service protects sensitive information from unauthorized disclosure. When sensitive data is stored locally, access control mechanisms might be sufficient to protect it on the assumption that the data cannot be read if it can be accessed. If a greater level of security is required, the data can be encrypted. 
+Q.What is Data Integrity? 
+Ans: The data integrity service detects whether there has been unauthorized 
+modification of data. There are two ways in which data might be altered: accidentally, through hardware and transmission errors, or because of a deliberate attack. Many hardware products and transmission protocols now have mechanisms to detect and correct hardware and transmission errors. The purpose of the data integrity service is to detect a deliberate attack. The data integrity service aims only to detect whether data has been modified. It does not aim to restore data to its original state if it has been modified. 
+
+Q.What is the default group that created once the MQ is installed? 
+Ans: mqm. 
+
+Q. What does error 2035 indicate? 
+Ans: The user is not authorized. This error deals with the security. 
+Approach: This error mainly occurs when the client is accessing the server. Add the client user id to the mqm group of the server. 
+
+Q. In order to use the SSL what should be installed in the MQ? 
+Ans: The GLOBAL SECURITY KIT is required for the function of the SSL. It comes by default when MQ is installed. 
+
+Q.What does SSL does? 
+Ans: The Secure Sockets Layer (SSL) provides an industry standard protocol for transmitting data in a secure manner over an insecure network. The SSL protocol is widely deployed in both Internet and Intranet applications. SSL defines methods for authentication, data encryption, and message integrity for a reliable transport protocol, usually TCP/IP. SSL uses both asymmetric and symmetric cryptography techniques. 
+
+Q. How does the SSL get initiated? 
+Ans: An SSL connection is initiated by the caller application, which becomes the SSL client. The responder application becomes the SSL server. Every new SSL session begins with an SSL handshake, as defined by the SSL protocol. 
+
+Q. How SSL provides confidentiality? 
+Ans: SSL uses a combination of symmetric and asymmetric encryption to ensure message privacy. During the SSL handshake, the SSL client and SSL server agree an encryption algorithm and a shared secret key to be used for one session only. All messages transmitted between the SSL client and SSL server are encrypted using that algorithm and key, ensuring that the message remains private even if it is intercepted. SSL supports a wide range of cryptographic algorithms. Because SSL uses asymmetric encryption when transporting the shared secret key, there is no key distribution 
+problem with SSL. 
+
+Q.What are the Types of Algorithms that Cryptography follows? 
+Ans: Cryptographic techniques involve a general algorithm, made specific by the use of keys. There are two classes of algorithm: 
+
+1. Those that require both parties to use the same secret key. Algorithms that use a shared key are known as symmetric algorithms. 
+
+2. Those that use one key for encryption and a different key for decryption. One of these must be kept secret but the other can be public. Algorithms that use public and private key pairs are known as asymmetric algorithms, which is also known as public key Cryptography. 
+The encryption and decryption algorithms used can be public but the shared secret Key and the private key must be kept secret. 
+
+Q.What is Channel Exit and define different types of Exits? 
+Ans: Channel exit programs are programs that are called at defined places in the processing sequence of an MCA. Users and vendors can write their own channel exit programs. Some are supplied by IBM. 
+There are several types of channel exit program, but only four have a role in providing link level security: 
+1. Security exit 
+2. Message exit 
+3. Send exit 
+4. Receive exit. 
+
+Q.What is Security Exit? 
+Ans: Security exits normally work in pairs; one at each end of a channel. They are called immediately after the initial data negotiation has completed on channel startup, but before any messages start to flow. The primary purpose of the security exit is to enable the MCA at each end of a channel to authenticate its partner. Security exits can communicate with each other by sending security messages. The format of a security message is not defined and is determined by the user. Security exits can be called on both message and MQI channels. The name of a security exit is specified as a parameter in the channel definition at each end of a channel. 
+
+
+
+Q. What does Message Exit do? 
+Ans: Message exits at the sending and receiving ends of a channel normally work in pairs. A message exit at the sending end of a channel is called after the MCA has got a message from the transmission queue. At the receiving end of a channel, a message exit is called before the MCA puts a message on its destination queue. 
+
+Q.What does Send Exit and Receive Exit do? 
+Ans: A send exit at one end of a channel and a receive exit at the other end normally work in pairs. A send exit is called just before an MCA issues a communications end to send data over a communications connection. A receive exit is called just after an MCA has regained control following a communications receive and has received data from a communications connection. 
+
+
+Q.What is COA? 
+Ans: COA: Confirmation on Arrival: 
+COA are those acknowledgement messages which are sent back as soon the message is received by the MQ in the remote system. These type of acknowledgement messages can be requested for when it is sufficient to know the successful delivery of messages to the remote system without having to worry about whether the applications in remote system will pick up the messages from their MQ or not. 
+
+Q.What is COD? 
+Ans: COD: Confirmation on Delivery 
+COD are those acknowledgement messages which are send back only after the 
+message is picked up from the remote MQ by the destination application. These type of Acknowledgement messages are required when the source application has to know that the message has reached the intended target application. 
+
+Q. What are the situations in which messages are written to dead letter 
+queues? 
+Ans : The messages are written to the dead-letter queue if the following conditions exists : 
+• The destination queue is full. 
+• The destination queue does not exist. 
+• Message puts have been inhibited on the destination queue. 
+• The sender is not authorized to use the destination queue. 
+• The message is too large. 
+• The message contains a duplicate message sequence number. 
+
+Q.What are commands used for creating the Queue manager from the 
+Command prompt? 
+Ans: 
+crtmqm -c Text -d DefaultTransmissionQueue -h MaximumHandlelimit -lc(or-ll) -ld logpath -lf logfilesize -lp logprimaryfiles -ls logsecondaryfiles -g applicationgroup -t Intervaltime -u DeadletterQueue -q QueueManagername 
+Required parameters QmgrName 
+
+The name of the queue manager to create. The name can contain up to 48 characters. This must be the last item in the command. Optional parameters 
+-c Text 
+Descriptive text for this queue manager. You can use up to 64 characters; the default is all blanks. If you include special characters, enclose the description in double quotes. The maximum number of characters is reduced if the system is using a double-byte character set (DBCS). 
+-d DefaultTransmissionQueue 
+The name of the local transmission queue where remote messages are put if a 
+transmission queue is not explicitly defined for their destination. There is no default. 
+-h MaximumHandleLimit 
+The maximum number of handles that any one application can have open at the same time. 
+Specify a value in the range 1 through 999 999 999. The default value is 256. 
+-lc Use circular logging. This is the default logging method. 
+-ll Use linear logging. 
+-ld LogPath 
+
+The directory used to hold log files. 
+In WebSphere MQ for Windows, the default is C:\Program Files\IBM\WebSphere 
+MQ\log\qmgr (assuming that C is your data drive). 
+User ID mqm and group mqm must have full authorities to the log files. If you change the locations of these files, you must give these authorities yourself. This occurs automatically if the log files are in their default locations. 
+-lf LogFileSize 
+The size of the log files in units of 4 KB. In WebSphere MQ for Windows, the minimum value is 32, and the maximum is 384. The default value is 256, giving a default log size of 1 MB. 
+-lp LogPrimaryFiles 
+The number of primary log files to be allocated. The default value is 3, the minimum is 2, and the maximum is 62. 
+-ls LogSecondaryFiles 
+The number of secondary log files to be allocated. The default value is 2, the minimum is 1, and the maximum is 61. 
+-q 
+Makes this queue manager the default queue manager. The new queue manager 
+replaces any existing default queue manager. 
+-t IntervalValue 
+The trigger time interval in milliseconds for all queues controlled by the queue manager. This value specifies the time after receiving a trigger-generating message when triggering is suspended. That is, if the arrival of a message on a queue causes a trigger message to be put on the initiation queue, any message arriving on the same queue within the specified interval does not generate another trigger message. 
+
+You can use the trigger time interval to ensure that your application is allowed sufficient time to deal with a trigger condition before it is alerted to deal with another on the same queue. You might choose to see all trigger events that happen; if so, set a low or zero value in this field. 
+Specify a value in the range 0 through 999 999 999. The default is 999 999 999 milliseconds, a time of more than 11 days. Allowing the default to be used effectively means that triggering is disabled after the first trigger message. However, an application can enable triggering again by servicing the queue using a command to alter the queue to reset the trigger attribute. 
+-u DeadLetterQueue 
+The name of the local queue that is to be used as the dead-letter (undelivered- message) queue. Messages are put on this queue if they cannot be routed to their correct destination. The default is no dead-letter queue. 
+
+Practical Concept: 
+1) Create two Queue Managers and start them. 
+CRTMQM QMGR1 
+STRMQM QMGR1 
+CRTMQM QMGR2 
+STRMQM QMGR2 
+
+2) Create the listeners and start the listeners. 
+RUNMQSC QMGR1 
+DEFINE LISTENER(LSR1) TRPTYPE(TCP) PORT(1001) CONTROL(QMGR) 
+START LISTENER(LSR1) 
+RUNMQSC QMGR2 
+DEFINE LISTENER(LSR2) TRPTYPE(TCP) PORT(1002) CONTROL(QMGR) 
+START LISTENER(LSR2) 
+
+3) Create a local queue in QMGR2, which will be remote queue to QMGR1. 
+RUNMQSC QMGR2 
+DEFINE QLOCAL(RQ1) 
+
+4) Create a transmission queue for QMGR1. 
+RUNMQSC QMGR1 
+DEFINE QLOCAL(TQ1) USAGE(XMITQ) 
+
+5) Create a remote queue definition for QMGR1. 
+RUNMQSC QMGR1 
+DEFINE QREMOTE(RQD1) RNAME(RQ1) RQMNAME(QMGR2) XMITQ(TQ1) 
+
+6) Create a sender channel and receiver channel and start the sender channel. 
+RUNMQSC QMGR1 
+DEFINE 
+CHANNEL(CH) 
+CHLTYPE(SDR) 
+CONNAME('LOCALHOST(1002)') XMITQ(TQ1) 
+TRPTYPE(TCP) 
+RUNMQSC QMGR2 
+DEFINE CHANNEL(CH) CHLTYPE(RCVR) 
+RUNMQSC QMGR1 
+START CHANNEL(CH) 
+
+7) Now put the message in remote queue RQD1 of QMGR1. 
+AMQSPUT RQD1 QMGR1 
+Hi, This is MQ Scenarioe 
+
+8) Now, get the message from Q1 of QMGR2. 
+AMQSGET RQ1 QMGR2 
+Hi, This is MQ Scenarioe 
+
+Clustering 
+Theoretical Concept: 
+1) A cluster is a network of queue managers that are logically associated into single unit. The queue managers in a cluster may be physically remote. 
+
+2) A cluster queue manager is a queue manager that is a member of a cluster. A queue manager may be a member of more than one cluster. Each cluster queue manager must have a name that is unique throughout all the clusters of which it is a member. Cluster queue managers are autonomous. They have full control over queues and channels that they define. Their definitions cannot be modified by other queue managers. When you make or alter a definition on a cluster queue manager, the information is sent to the full repository queue manager and the repositories in the cluster are updated accordingly. 
+
+3) A cluster queue is a queue that is hosted by a cluster queue manager and make available to other queue managers in the cluster. The cluster queue manager makes a local queue definition for the queue, specifying the name of the cluster where the queue is to be found. This definition has the effect of showing the other queue managers in the cluster that the queue is there. The other queue managers in the cluster can put messages to a cluster queue without needing a corresponding remote- queue definition. A cluster queue can be advertised in more than one cluster. 
+
+4) A repository is a collection of information about the queue managers that are members of a cluster. This information includes queue manager names, their locations, their channels, which queues they host, and so on. The information is stored in the form of messages on a queue called SYSTEM.CLUSTER.REPOSITORY.QUEUE. 
+
+5) A repository queue manager is a cluster queue manager that holds a full repository. To ensure availability, set up two or more full repository queue managers in each cluster. The full repository queue managers receive information sent by the other queue managers in the cluster and update their repositories accordingly. The full repository queue managers send messages to each other to be sure that they are both kept up to date with new information about the cluster. 
+
+6)A queue manager that hosts a complete set of information about every queue manager in the cluster is referred to as having a full repository for the cluster. The other queue managers in the cluster inquire about the information in the full repositories and build up their own subsets of this information in partial repositories. A queue manager’s partial repository contains information about only those queue managers with which the queue manager needs to exchange messages. 
+
+7) A cluster-receiver (CLUSRCVR) channel definition defines the receiving end of a channel on which a cluster queue manager can receive messages from other queue managers in the cluster. A cluster-receiver channel can also carry information about the cluster information destined for the repository. You need at least one cluster- receiver channel for each cluster queue manager. 
+
+8) A cluster-sender (CLUSSDR) channel definition defines the sending end of a channel on which a cluster queue manager can send cluster information to one of the full repositories. The cluster-sender channel is used to notify the repository of any changes to the queue manager’s status, for example the addition or removal of a queue. It is also used to transmit messages. 
+
+9) Each cluster queue manager has a cluster transmission queue called 
+SYSTEM.CLUSTER. TRANSMIT. QUEUE. The cluster transmission queue transmits all messages from the queue manager to any other queue manager that is in the same cluster. This queue is one of the default cluster transmission queues. 
+Benefits: 
+There are two reasons for using clusters: 
+1. Reduced system administration. 
+As soon as you start to establish even a small cluster you will benefit from simplified system administration. Establishing a network of queue managers in a cluster involves fewer definitions than establishing a network that is to use distributed queuing. With fewer definitions to make, you can set up or change your network more quickly and easily, and reduce the risk of making an error in your definitions. 
+
+2. Increased availability and workload balancing. Simple clusters give you easier system administration. Moving to more complicated clusters, offers improved scalability of the number of instances of a queue you can define, providing greater availability. Because you can define multiple instances of the same queue on more than one queue manager, the workload can be 
+distributed throughout the queue managers in a cluster. 
+Definitions to set up a network using clusters: 
+When using clusters, you need: 
+• Just one CLUSSDR and one CLUSRCVR definition at each queue manager 
+• No separately defined transmission queues 
+• No remote-queue definitions 
+
+Practical Concept: 
+1) Create two queue managers and start them. 
+CRTMQM CQM1 
+STRMQM CQM1 
+CRTMQM CQM2 
+STRMQM CQM2 
+2) Create the listeners and start them. 
+RUNMQSC CQM1 
+DEFINE LISTENER(LSR) TRPTYPE(TCP) PORT(1014) CONTROL(QMGR) 
+START LISTENER(LSR) 
+RUNMQSC CQM2 
+DEFINE LISTENER(LSR) TRPTYPE(TCP) PORT(1016) CONTROL(QMGR) 
+START LISTENER(LSR) 
+
+3) Alter the queue managers definitions to add repository definitions. 
+RUNMQSC CQM1 
+ALTER QMGR REPOS(CLUS) 
+RUNMQSC CQM2 
+ALTER QMGR REPOS(CLUS) 
+
+
+4) Create the cluster receiver channel for CQM1 and CQM2. 
+RUNMQSC CQM1 
+DEFINE CHANNEL(TO.QM1) CHLTYPE(CLUSRCVR) CONNAME('LOCALHOST(1014)') CLUSTER(CLUS) TRPTYPE(TCP) 
+RUNMQSC CQM2 
+DEFINE CHANNEL(TO.QM2) CHLTYPE(CLUSRCVR) CONNAME('LOCALHOST(1016)') CLUSTER(CLUS) TRPTYPE(TCP) 
+
+5) Create the cluster sender channel for CQM1 and CQM2. 
+RUNMQSC CQM1 
+DEFINE CHANNEL (TO.QM2) CHLTYPE (CLUSSDR) TRPTYPE (TCP) CONNAME 
+(‘LOCALHOST (1016)') CLUSTER (CLUS) 
+RUNMQSC CQM2 
+DEFINE CHANNEL(TO.QM1) CHLTYPE(CLUSSDR) CONNAME('LOCALHOST(1014)') CLUSTER(CLUS) TRPTYPE(TCP) 
+
+6) Create the cluster queues in both the queue managers. 
+RUNMQSC CQM1 
+DEFINE QLOCAL(CQ1) CLUSTER(CLUS) 
+RUNMQSC CQM2 
+DEFINE QLOCAL(CQ2) CLUSTER(CLUS) 
+
+7) Test the setup, by sending some messages between the queue managers. 
+AMQSPUT CQ1 CQM1 
+Hi, MQ Folks.............. 
+AMQSPUT CQ1 CQM2 
+Hi, MQ Guys.............. 
+
+Triggering 
+Theoretical Concept: 
+WebSphere MQ enables you to start an application automatically when certain 
+conditions on a queue are met. For example, you might want to start an application when the number of messages on a queue reaches a specified number. This facility is called triggering. 
+The queue manager defines certain conditions as constituting “trigger events”. 
+If triggering is enabled for a queue and a trigger event occurs, the queue manager sends a trigger message to a queue called an initiation queue. The presence of the trigger message on the initiation queue indicates that a trigger event has occurred. 
+
+1) When the application program wants to put a message on a queue it issues an MQPUT API call. This invokes the MQI. The queue manager checks whether the queue referenced in the MQPUT is local or remote. If it is a remote queue, the message is placed into the transmission (xmit) queue. 
+
+2) It also finds out that the queue is triggered. It creates a trigger message and looks in the Process Definition to find the name of the application and puts it in the trigger message. The trigger message is put into the initiation queue. 
+
+3) The long-running channel initiator program monitors the initiation queue, and retrieves messages as they appear. 
+
+4) The channel initiator processes the trigger messages according to information contained in them. This information may include the channel name, in which case the corresponding MCA is started. 
+
+5) The local application or the MCA, having been triggered, retrieves the messages from the transmission queue. 
+
+6) The application program starts running and issues an MQGET to retrieve 
+the message from the application queue. 
+
+Practical Concept: 
+1) Create a Queue Manager and start it. 
+CRTMQM QMGR1 
+STRMQM QMGR1 
+
+2) Create a listener and start it. 
+RUNMQSC QMGR1 
+DEFINE LISTENER(LSR) TRPTYPE(TCP) PORT(1001) CONTROL(QMGR) 
+START LISTENER(LSR) 
+
+3) Create an initiation Queue. 
+RUNMQSC QMGR1 
+DEFINE QLOCAL(IQ1) 
+
+4) Define the Process definition for the QMGR1. 
+RUNMQSC QMGR1 
+DEFINE PROCESS (WINDOWSNT) (PD1) APPLICID ("C:\Sample.bat") APPLICTYPE 
+
+5) Create a local queue for QMGR1 and set the properties for it. 
+RUNMQSC QMGR1 
+DEFINE QLOCAL(Q1) TRIGGER TRIGTYPE(EVERY) INITQ(IQ1) PROCESS(PD1) 
+
+
+
+6) Invoke the trigger monitor. 
+RUNMQTRM -Q IQ1 -M QMGR1 
+
+7) Now, put the message in the local queue of QMGR1. 
+AMQSPUT Q1 QMGR1 
+Hi, This is triggering concept 
+
+8) Now, the trigger will invoke the process and the batch file will be executed. 
+
+Dead Letter Queues 
+The following task is to move the messages from the dead letter queue to an 
+existing queue. 
+
+1) Create a Queue Manager DQM1 and start it. Consider this as source Queue 
+Manager. 
+C:\> CRTMQM DQM1 
+C:\> STRMQM DQM1 
+
+2) Create a Queue Manger DQM2 and make it as default Queue Manger and also 
+create a dead letter queue for this Queue Manager. Consider this as destination one. 
+C:\> CRTMQM -U SYSTEM.DEAD.LETTER.QUEUE –Q DQM2 
+
+3) Follow the steps of Distribution Queuing scenario and make the following changes. 
+
+4) Now go to the Remote Queue Definition of Source Queue Manger DQM1 and edit or alter the properties by changing the remote queue name from RQ1 to Q1 i.e., edit the remote queue name as wrong queue name, a queue which doesn’t exists. 
+As the remote queue does not exist the message will be placed into the dead letter queue after the connection and everything is established. 
+C:\>RUNMQSC DQM1 
+ALTER QREMOTE (RQD1) RNAME (Q1) 
+
+5) Start the Sender Channel. 
+
+6) Now, put the message into queue RQD1 of DQM1. 
+C:\>AMQSPUT RQD1 DQM1 
+Sample AMQSPUT0 start 
+target queue is RQD1 
+Hi Guys hw r u 
+
+7) Now get the message from RQ1 of DQM2. 
+C:\>AMQSGET RQ1 DQM2 
+Sample AMQSGET0 start 
+no more messages 
+Sample AMQSGET0 end 
+
+
+8) There will be no messages found, so now check the dead letter queue. 
+C:\>RUNMQSC DQM2 
+5724-H72 (C) Copyright IBM Corp. 1994, 2004. ALL RIGHTS RESERVED. 
+Starting MQSC for queue manager DQM2. 
+
+DIS QLOCAL(SYSTEM.DEAD.LETTER.QUEUE) CURDEPTH 
+1 : DIS QLOCAL(SYSTEM.DEAD.LETTER.QUEUE) CURDEPTH 
+AMQ8409: Display Queue details. 
+QUEUE(SYSTEM.DEAD.LETTER.QUEUE) TYPE(QLOCAL) CURDEPTH(1) 
+As, the depth is one, the message went into the dead letter queue. 
+
+9) Now, our main aim is to move the message from dead letter queue to local queue RQ1 of DQM2. 
+
+10) For this process, create a text file and enter the following commands in it. 
+INPUTQM(DQM2) INPUTQ('SYSTEM.DEAD.LETTER.QUEUE') WAIT(NO) 
+ACTION(FWD) FWDQM(DQM2) FWDQ('RQ1') HEADER(NO) 
+
+Parameter 1 -> Queue Manger, having the dead letter queue containing messages. 
+2-> Dead letter queue name. 
+5-> Queue Manger to which message should be processed. 
+6-> Target Queue to which the message should be moved. 
+
+11) Now save this .txt file to .rul extension, for eg;“Rule.rul” extension. 
+
+12) Now execute the following commands by giving the .rul file as input. 
+C:\>RUNMQDLQ SYSTEM.DEAD.LETTER.QUEUE DQM2 <D:\Rule.rul 
+2008-11-14 19.28.00 AMQ8708: Dead-letter queue handler started to process 
+INPUTQ(SYSTEM.DEAD.LETTER.QUEUE). 
+2008-11-14 19.28.00 AMQ8709: Dead-letter queue handler ending. 
+
+13) Now check the depth of local queue RQ1. 
+C:\>RUNMQSC DQM2 
+5724-H72 (C) Copyright IBM Corp. 1994, 2004. ALL RIGHTS RESERVED. 
+Starting MQSC for queue manager DQM2. 
+DISPLAY QLOCAL(RQ1) CURDEPTH 
+1 : DISPLAY QLOCAL(RQ1) CURDEPTH 
+AMQ8409: Display Queue details. 
+QUEUE(RQ1) TYPE(QLOCAL) CURDEPTH(1) 
+The CURDEPTH shows 1. 
+
+14) Now get the message from the queue RQ1. 
+C:\>AMQSGET RQ1 DQM2 
+Sample AMQSGET0 start 
+message <Hi Guys hw r u> 
+
+
+
+
+Backup & Recovery 
+Theoretical Concept: 
+The following are the some important terms to be used in this concept. 
+
+Log : A file where transactions (MQPUT, MQGET) are recorded. 
+
+Queue : A file where messages are stored. 
+Archiving : The act of moving log data no longer needed on disk to an 
+offline media for the purpose of freeing disk space. 
+
+Backing up: The act of copying files from disk to another location for 
+the purpose of creating a point-in-time image of a system. 
+
+Restore : The act of copying a point-in-time image or some part of that 
+image (a single log file, or  set) back to disk. 
+
+Recovery : The act of applying log records to the recoverable resources 
+managed by a queue manager to arrive at a point of consistency. 
+Restore and Recovery An archive (of transaction logs) may be used to recover damaged/lost objects by restoring the archive and applying the media images and transactions in the logs to the damaged queue manager objects. 
+
+	A backup can be used to restore a complete queue manager to the state that existed at the time the backup was taken. If the log files that have been created since a backup was taken exist, they can be applied to the restored point-in-time copy of the queue manager to bring the queue manager back to the state it was in when a failure occurred. If log files on disk are corrupted or otherwise unavailable, a backup can only be used to restore a queue manager to a previous point in time. If only a point-in-time restore can be done, that is, the log files created since the backup was taken cannot be applied to the point-in-time copy, purge 
+messages from all your queues before using the queue manager. 
+
+	Any messages that were on queues when the backup was taken are likely to have been processed between the time the backup was taken and when the failure occurred. On UNIX, OS/2, and Windows NT, a restore from backup will re-create the directory structure if done properly.
+
+Practical Concept: 
+The above Backup and Restore tasks can be done in three ways. 
+⦁	Using SaveQmgr 
+⦁	System Backup and System Recovery 
+⦁	Media Backup and Media Recovery Using SaveQmgr 
+
+1) To work on this task or apply this functionality, first install the Support Pack MS03. This can be done by downloading this pack from IBM Support Packs. 
+
+2) Save the Support Pack in the C drive. 
+
+3) Go to the command prompt, and go to the path of where saveqmgr.exe is 
+installed. 
+For eg, the path is C:\ms03_win 
+
+4) Now give the following commands 
+C:\> cd c:\ms03_win 
+C:\ms03_win> saveqmgr.exe –m QMGR1 -f D:\Samples.txt 
+Here, all the properties of the QManager QMGRI will be written into the file Samples.txt. 
+
+5) Now these, properties can be reapplied to Queue Manger QMGR1, if it gets 
+crashed or removed. 
+
+6) For that create the QMGR1 and start it. 
+C:\ms03_win>CRTMQM QMGR1 
+C:\ms03_win>STRMQM QMGR1 
+
+7) Now apply these properties to new QMGR1 by using the following commands. 
+
+C:\ms03_win>RUNMQSC QMGR1 <D:\Samples.txt 
+
+8) Now all the properties are applied to the newly create QMGR21. 
+
+
+System Backup and Recovery 
+System Backup: 
+The system recovery needs to restore all MQSeries system files, logs and objects, such as product system files, archive logs, active logs, configuration files, source and load of MQSeries system programs. To create a complete MQSeries backup you have to back up the MQSeries directory structure. You can perform a system backup of all queue managers when all queue managers are NOT active (normally stopped). 
+
+The following tasks are necessary: 
+⦁	Stop all channels. 
+⦁	Perform all media backups. 
+⦁	Shut down all queue managers. 
+⦁	Back up the system (/var/mqm/ and /usr/lpp/mqm/). 
+⦁	Restart the queue managers. 
+⦁	Start the channels. 
+
+The above functions are described, in detail, in the following checklist. 
+Step 1 : Stop all channels for each queue manager in the machine. 
+a. Stop each channel with the following command: 
+STOP CHL(CHL_NAME) 
+b. Check for errors in the queue managers log: 
+/var/mqm/qmgrs/QM_NAME/errors> AMQERR01.LOG 
+
+Step 2: Perform the media backup. 
+Perform a backup of each queue manager for next media recovery: 
+RCDMQIMG -m QM_NAME -t all * 
+Step 3: Shut down all queue managers: 
+ENDMQM QM_NAME 
+
+Step 4: Back up all queue managers. 
+To perform a complete MQSeries backup, you have to back up the MQSeries product directory structure. This directory is the same for all queue managers in the same machine. Use the copy command to back up the following directories: 
+/var/mqm/log/QM_NAME/ and /var/mqm/qmgrs/QM_NAME/ 
+Write down the date and time in your Data Processing Operation Control Book. 
+
+Step 5: Restart the queue managers: 
+STRMQM QM_NAME 
+
+Step 6: Start the channels: 
+	a. Start each channel with the command: 
+	STA CHL(CHL_NAME) 
+	b. Check the logs for each queue manager for errors. You find the 	logs in the directory: 
+	/var/mqm/qmgrs/QM_NAME/errors> AMQERR01.LOG 
+	c. If you got some MQSeries error codes during channel start you have 	to re- synchronize the local channel with the remote channel. 
+
+System Recovery: 
+To restore a queue manager, you have to do the following: 
+
+1. Stop all channels. 
+
+2. Shut down the queue manger. 
+
+3. Archive the current logs.
+
+4. Restore the queue manager files in /var/mqm/log/QM_NAME/ and 
+/var/mqm/qmgrs/QM_NAME/. 
+
+5. Restart the queue manager. 
+
+6. Start the channels. 
+
+7. If necessary, re-synchronize the channels. 
+The above functions are described, in detail, in the following scenario. 
+
+Step 1: Stop all channels. 
+Check if the sender channels are stopped: 
+DIS CHL(*) CHLTYPE(SDR) 
+DIS CHL(CHL_NAME) all 
+DIS CHSTATUS(CHL_NAME) all 
+Check if there are any messages in the transmission queue: 
+DIS CHL(*) XMITQ 
+DIS Q(XMITQ_NAME) CURDEPTH 
+If you want to restore all objects of a queue manager which has been backed up several days ago, and you need to get the data of all integrated applications from before and after the time of restore, you have to check the MQSeries remote logs for the number of messages in the transmission queues. 
+Stop each sender channel with the command: 
+STOP CHL(CHL_NAME) 
+
+Step 2: Shut down the queue manager. 
+ENDMQM QM_NAME 
+
+Step 3: Archive your current system logs: 
+a. Archive the /var/mqm/log/QM_NAME/ directory. 
+b. Archive the amqrsyna.dat file in the /var/mqm/qmgrs/QM_NAME/@ipcc. directory. It is in 
+
+Step 4: Restore the queue manager files. 
+For system recovery of the queue manager, the following directories have to be restored: 
+/var/mqm/qmgrs/QM_NAME/ 
+/var/mqm/log/QM_NAME/ 
+Check for any errors in the log: 
+/var/mqm/qmgrs/QM_NAME/errors> AMQERR01.LOG 
+
+Step 5: Restart the queue manager. 
+If all the above steps have completed successfully, you can start the queue manager: 
+STRMQM QM_NAME 
+All the objects will be recovered to their last operational state automatically. 
+
+Step 6: Start the channels. 
+If the Queue Manager is OK, start each channels with the command: 
+STA CHL(CHL_NAME) 
+
+Step 7: If necessary, re-synchronize the channel. 
+If starting the channel causes an error you have to re-synchronize the local channel with the remote channel. 
+
+Media Backup and Recovery 
+Media Backup: 
+To back up a queue manager with the media backup command you have to 
+do the following tasks: 
+
+1. Stop all channels. 
+2. Perform the media backup with: rcdmqimg -m QM_NAME -t all * 
+3. Start the channels. 
+When you perform a media backup of a queue manager it must be active. 
+
+Step 1. Stop all channels. 
+Check if all channels are stopped with the command: 
+DIS CHSTATUS (CHL_NAME) 
+Stop a channel with this command: 
+STOP CHL(CHL_NAME) 
+Check if there are some messages in the transmission queue with the display 
+command: 
+DIS Q(XMIT_NQME) CURDEPTH 
+
+Step 2. Back up the queue manager: 
+rcdmqimg -m QM_NAME -t all * 
+Check for errors in the log: 
+/var/mqm/qmgrs/QM_NAME/errors> AMQERR01.LOG 
+
+Step 3. Start the channels. 
+If the queue manager is OK, start the channels: 
+STA CHL(CHL_NAME) 
+
+Media Recovery: 
+To recover a queue manager with the media recovery command you have to do the following: 
+
+⦁	Stop all channels. 
+⦁	End the queue manager. 
+⦁	Restart the queue manager. 
+
+	Perform the media recovery with the command: 
+	rcrmqobj -m QM_NAME -t all * 
+
+⦁	Start the channels. 
+⦁	If necessary, re-synchronize the channels. 
+
+Step 1. Stop the channels. 
+Obtain the names of the sender channels with the command: 
+DIS CHL(*) TYPE(SDR) ALL 
+Check if all channels are stopped with the command: 
+DIS CHSTATUS (CHL_NAME) ALL 
+
+Stop each channel with the command: 
+STOP CHL(CHL_NAME) 
+
+Check if there are any messages in the transmission queue: 
+DIS Q(XMIT_NAME) CURDEPTH 
+
+Step 2. End the queue manager. 
+To stop the queue manager and to end all MQSeries application programs, use the following command: 
+ENDMQM QM_NAME 
+
+Step 3. Restart the queue manager. 
+If all the above steps have completed successfully, you can start the queue manager: 
+
+STRMQM QM_NAME 
+All objects will be recovered to their last operational state automatically. 
+
+Step 4. Perform the media recovery. Use the following command when the queue manager is running: 
+rcrmqobj -m QM_NAME -t all * 
+Make sure that there are no errors in the log: 
+/var/mqm/qmgrs/QM_NAME/errors> AMQERR01.LOG 
+
+Step 5. Start the channels. 
+If the queue manager is okay start each channel with the command: 
+STA CHL(CHL_NAME) 
+
+Step 6. If there are problems, re-synchronize the channels. 
+If an error occurs while starting a channel you have to re-synchronize the local channel with the remote channel. 
+
+Authentication 
+setmqaut -m saturn.queue.manager -t queue -n RED.LOCAL.QUEUE -g group 
++browse -get +put 
+In this example: v saturn.queue.manager is the queue manager name v queue is the object type v RED.LOCAL.QUEUE is the object name v group is the identifier of the group whose authorizations are to change v +browse -get +put is the authorization list for the specified queue - +browse adds authorization to browse messages on the queue (to issue 
+setmqaut -m QM1 -t queue -n Q1 -g MUSR_MQADMIN +browse -get +put )
+
+
+COLD START 
+You need to create a 'dummy' queue manager using the same EXACT log configuration as the queue manager that is missing it's logs. You can get this info, assuming you have not changed it, in qm.ini for that queue manager. 
+
+Example: 
+for circular logging, 3 primary logs, 2 secondary logs, logfilesize of 1024 
+You need to cd to the current queue manager log directory 
+==>cd /var/mqm/log/qmanager 
+there you should see the active directory and a file called amqhlctl.lfh 
+delete them 
+==>rm -r * 
+
+Then create the DUMMY queue manager 
+==>crtmqm -lc -lp 3 -ls 2 -lf 1024 DUMMY 
+
+then switch to the log directory for the DUMMY queue manager 
+==>cd /var/mqm/log/DUMMY 
+
+copy them 
+==>cp -pr * /var/mqm/log/qmgrname 
+you should be able to bring up your queue manager 
+you should also delete DUMMY 
+
+==>dltmqm DUMMY 
+Hope this helps. Let me know if it works for you. 
+PS...they do not hold your messages. They're for recovery. 
+
+
+
+Intercommunication:
+In MQSeries, intercommunication means sending messages from one queue manager to another. The receiving queue manager could be on the same machine or another; nearby or on the other side of the world. It could be running on the same platform as the local queue manager, or could be on any of the platforms supported by MQSeries. This is called a distributed environment. MQSeries handles communication in a distributed environment such as this using Distributed Queue Management (DQM).
+
+The local queue manager is sometimes called the source queue manager and the remote queue manager is sometimes called the target queue manager or the partner queue manager.
+
+ 
+
+The transport service is independent of the queue manager and can be any one
+of the following (depending on the platform):
+⦁	Systems Network Architecture Advanced Program-to Program
+Communication (SNA APPC)
+⦁	Transmission Control Protocol/Internet Protocol (TCP/IP)
+⦁	Network Basic Input/Output System (NetBIOS)
+⦁	Sequenced Packet Exchange (SPX)
+⦁	User-Datagram Protocol (UDP)
+ 
+
+ 
+
+A cluster is a network of queue managers that are logically associated in some way. You can group queue managers in a cluster so that queue managers can make the queues that they host available to every other queue manager in the cluster. Assuming you have the necessary network infrastructure in place, any queue manager can send a message to any other queue manager in the same cluster without the need for explicit channel definitions, remote-queue definitions, or transmission queues for each destination. Every queue manager in a cluster has a
+single transmission queue that transmits messages to any other queue manager in the cluster. Each queue manager needs to define only one cluster-receiver channel and one cluster-sender channel.
+
+
+
+
+
+
+
+
+A message channel is defined using one of these types defined at one end, and a compatible type at the other end. Possible combinations are:
+⦁	Sender-receiver
+
+ 
+⦁	Requester-server
+ 
+⦁	Requester-sender (callback)
+ 
+⦁	Server-receiver	
+⦁	Cluster sender-cluster receiver
+
+
+ 
+
+
+There are six types of channel exit:
+⦁	Security exit
+Used for security checking.
+⦁	Message exit
+Used for operations on the message, for example, encryption prior to transmission.
+⦁	Send and receive exits
+Used for operations on split messages, for example, data compression and decompression.
+⦁	Message-retry exit
+Used when there is a problem putting the message to the destination
+⦁	Channel auto-definition exit
+Used to modify the supplied default definition for an automatically defined receiver or server-connection channel.
+⦁	Transport-retry exit
+Used to suspend data being sent on a channel when communication is not possible.
+
+ 
+
+
+⦁	The nonpersistent message speed (NPMSPEED) channel attribute can be used to specify that any nonpersistent messages on the channel are to be delivered more quickly.
+
+⦁	If a channel terminates while fast, nonpersistent messages are in transit, the messages may be lost and it is up to the application to arrange for their recovery if required. Similarly, if the MQPUT by the receiving MCA fails for any reason, the messages are lost.
+
+⦁	If the receiving channel cannot put the message to its destination queue then it is placed on the dead letter queue, if one has been defined. If not, the message is discarded.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Undelivered messages:
+ 
+
+1. Message-retry
+If the MCA is unable to put a message to the target queue for a reason that could be transitory (for example, because the queue is full), the MCA has the option to wait and retry the operation later. You can determine if the MCA waits, for how long, and how many times it retries.
+⦁	You can specify a message-retry time and interval for MQPUT errors when you define your channel. If the message cannot be put to the destination queue because the queue is full, or is inhibited for puts, the MCA retries the operation the number of times specified, at the time interval specified.
+⦁	You can write your own message-retry exit. The exit enables you to specify under what conditions you want the MCA to retry the MQPUT or MQOPEN operation. Specify the name of the exit when you define the channel.
+
+Message-retry is not available on MQSeries for OS/390, MQSeries for Windows, or MQSeries for VSE/ESA.
+
+2. Return-to-sender
+If message-retry was unsuccessful, or a different type of error was encountered, the MCA can send the message back to the originator. To enable this, you need to specify the following options in the message descriptor when you put the message to the original queue:
+⦁	The MQRO_EXCEPTION_WITH_FULL_DATA report option
+⦁	The MQRO_DISCARD_MSG report option
+⦁	The name of the reply-to queue and reply-to queue manager
+
+If the MCA is unable to put the message to the destination queue, it generates an exception report containing the original message, and puts it on a transmission queue to be sent to the reply-to queue specified in the original message. (If the reply-to queue is on the same queue manager as the MCA, the message is put directly to that queue, not to a transmission
+queue.) 
+Return-to-sender is not available on MQSeries for OS/390 or on MQSeries for VSE/ESA.
+
+3. Dead-letter queue
+If a message cannot be delivered or returned, it is put on to the dead-letter queue. You can use the DLQ handler to process the message. If the dead-letter queue is not available, the sending MCA leaves the message on the transmission queue, and the channel stops. On a fast channel, nonpersistent messages that cannot be written to a dead-letter queue are lost.
+Dead-letter queues are not supported on MQSeries for Windows.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+How to get to the remote queue manager:
+You may not always have one channel between each source and target queue manager. Consider these alternative possibilities.
+
+Multi-hopping
+If there is no direct communication link between the source queue manager and the target queue manager, it is possible to pass through one or more intermediate queue managers on the way to the target queue manager. This is known as a multi-hop.
+ 
+Sharing channels
+1) forcing your applications to specify the remote queue manager name along with the queue name, or 2) creating a remote queue definition for each remote queue to hold the remote queue manager name, the queue name, and the name of the transmission queue. Either way, all messages from all applications addressing queues at the same remote location have their messages sent through the same transmission queue.
+
+ 
+
+
+Using different channels
+If you have messages of different types to send between two queue managers, you can define more than one channel between the two. There are times when you need alternative channels, perhaps for security purposes, or to trade off delivery speed against sheer bulk of message traffic. 
+To set up a second channel you need to define another channel and another 
+transm ission queue, and create a remote queue definition specifying the location and the transmission queue name. Your applications can then use either channel but the messages will still be delivered to the same target queues.
+ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Triggering:
+ 
+
+1. The local queue manager places a message from an application or from a message channel agent (MCA) on the transmission queue.
+2. When the triggering conditions are fulfilled, the local queue manager places atrigger message on the initiation queue.
+3. The long-running channel initiator program monitors the initiation queue, and retrieves messages as they appear.
+4. The channel initiator processes the trigger messages according to information contained in them. This information may include the channel name, in which case the corresponding MCA is started.
+5. The local application or the MCA, having been triggered, retrieves the messages from the transmission queue.
+
+
+ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Question & Answers
+⦁	What is the maximum channel name size ?
+ans: 20
+
+⦁	The common application programming interface for MQSeries is
+ 	Ans: MQI
+
+⦁	Which installable service component supplied to provide security is?
+ 	Ans: Object Authority Manager 
+
+⦁	It is possible to manage OS/390 MQSeries system from an AIX MQSeries system?
+ 	Ans: Yes
+⦁	When using CRTMQM to create a queue manager,  which of the following indicates the queue manager’s dead letter queue?
+ 	Ans:  -u SYSTEM.DEAD.LETTER.QUEUE
+
+⦁	The default type of logging on a Sun Solaris queue manager is:
+ 	Ans:  Circular
+
+⦁	How do you define a queue manager alias?
+ 	Ans:  DEFINE QREMOTE command
+
+⦁	To find the transformed file name associated with an MQSeries object, which command should you use?
+Ans:  DSPMQFLS 
+
+⦁	By giving command we can find path of QueueManager
+       Eg: [mqstu@1server ~]$ dspmqfls -m PQMGR1 -t q QL1
+WebSphere MQ Display MQ Files
+ 	QLOCAL    QL1
+ 	/var/mqm/qmgrs/PQMGR1/queues/QL1 
+
+⦁	When an application opens a model queue, the application also must specify whether the dynamic queue is temporary or permanent dynamic
+Ans: False 
+
+⦁	For a channel on HP-UX, what does LONGRTY parameter specify
+ 	Ans: Number of times the channel is to try to allocate a session with its partner. 
+
+⦁	How do you identify a queue as a transmission queue?
+ 	Ans: Set the usage attribute appropriately 
+
+⦁	With NPMSPEED set to FAST, it is possible that messages can be thrown away?
+ Ans: True
+
+
+⦁	Will non-persistant messages survive a queue manager restart, if they are part of a unit of  work?
+ 	Ans: No 
+
+⦁	Which of the following is a queue manager event?
+ 	Ans: Remote event. 
+
+⦁	Every message on a queue is prefaced by
+ 	Ans: Message descriptor 
+
+⦁	Can media image be taken for all the logging types?
+ 	Ans: No
+⦁	Which of the following are valid channel types (message channel agents), that can send data held in a tranmission queue ? (Two options from the list are correct.)
+ 	Ans: SENDER, SERVER
+
+⦁	In MQSeries triggering, which program/service starts the triggered program:?
+ 	Ans: Trigger monitor
+
+⦁	If a trigger event causes triggering to be turned off, which of the following was specified in the application queue definition?
+ 	Ans: TRIGTYPE(DEPTH)
+
+⦁	Alias queues can point to
+ 	Ans: Local queues, Remote queues
+
+⦁	Does AS400 supports MQ client ?
+ 	Ans: No
+
+⦁	When setting up triggering on a channel, if a process definition is used, what field is used to name the channel to be started?
+ 	Ans: USERDATA 
+
+⦁	If an application attempts to put a ‘REQUEST-type’ message on a queue, what field in the MQMD does the queue manager check to be sure it has a value?
+Ans: ReplyToQ  
+
+
+⦁	If the client application is running on  machine and moved to another then what is the attribute need to set.
+ 	Ans: Environment variable 
+
+⦁	Qmgr Q1 in london and Qmr2 in paris forms a cluster. for adding Qmgr3 in washington  into the cluster  how many more channels need to be created in Qmgr1 and Qmgr2?
+Ans:  No need of channel creation in QM1 and QM2.Sender channel and RCVR channel  should be set for only QM3 
+
+⦁	When the 2 repositories go down what happens to other queue managers in the cluster.
+Ans: They will be running. But we cluster concepts wont work. You cannot put message to remote QMGR using the clusters. 
+
+⦁	two channel are defined with same xmitq, when one channel is started  what happens when you try to start the other.
+Ans:  Only one channel will up at a time if they both share a same xmitq. If the second channel is started the already running first channel will go to "retry" status 
+
+⦁	To find out the status of a remote queue manager what command is used?
+ 	Ans: runmqsc -w is for checking remote runmqsc, if it fails then that QMGR may not be in running status.
+
+⦁	Which exit is used to check if the user is trusted party?
+ 	Ans: Security exit
+
+⦁	Two applications  running on a Queumanagers are connected to 2 remote Queue managers via two Xmit Queueus. Channels are running at ful capacity. How can we increase the perfomance?
+Ans: Resourse that is shared becomes a bottleneck. So distribute the application prgs into  different cpus. Run one program in one cpu and the other in the other cpu. Or use same tx queue for two channels. So if one application uses that channel, the other appln could not use since its channel (link) is not up.
+
+⦁	An event message is generated in Qmgr1 and event messages are monitored by Qmgr2.  Expiration time of event message is 1 min. the link frm qmgr1 and qmgr2 is down. What happens to the message?
+Ans: It may be in xmitq or backout.
+
+⦁	MQGET fails and the message is still in the Queue. What command is used to find the error caused?
+Ans: In general reason codes will be generated for every API call, to find the reason failure of that API call. Depending on the reason code, we can check whether QMGR is running or queue exists. This related to MQ  programming and not to MQ sysadmin
+
+⦁	Three Qmgrs Q1 Q2 Q3. There is no connection between Q1 and Q3, A message is put into Q1 and it has to reach Q3 via Q2.(Multi Hopping) Now the lnk between Q2 and Q3 is down. What happens to the message.
+ 	Ans: The message will be in intermediate QMGR Q2 if link between QM2 and QM3 breaks 
+
+⦁	 Command USed to find the message length?
+Ans: maxmessage length of a queue can be found by sysadmin command.
+But length of the message put in a queue can be find only by API calls. Message length attribute of message descriptor holds the length of message.
+
+⦁	which installable service component can be used for security?
+Ans: Object Authority Manager
+
+⦁	channels defined btwn qm1 and qm2 are qm1.t.qm2 & qm2.t.qm1.  how to know the link status
+Ans: Channel status command checks the status of channels. If it is "running", then there is a proper link between two channels
+dis chs(qm1.t.qm2) or dis chs(qm2.t.qm1)
+
+⦁	how to define for port xxxx, in channel definition
+Ans: Connection name (conname) 
+
+⦁	command used for browsing messages 
+Ans: MQGET call with open option "browse" is used to browse message sin the queue.
+
+⦁	How do you define when a message on a Queue to be shared on Qmanagers QM1, QM2 and  QM3?
+Ans:  Put the message in a cluster queue if all the 3 managers are in cluster
+
+⦁	A person wants to define a Controlled Queue Manager, which will be used to control objects     
+on other Client Queue managers which one will mention the best realtionship between Controlled Queue manager and Client Queue manager?
+Ans: 
+
+⦁	When a channel is running, if it fails suddenly,  what command u use to roll the back the messages which are  in Transmission Queue?
+Ans:  Messages should be put in unit of work; MQBACK api call will roll back. The message put in queue
+
+⦁	When we try to put a message on a Queue and if it fails, with saying as Queue is in use. 	Which command u use to find which application uses this Queue?
+Ans:  Display qstatus(queue name) type(handle)
+When you give this command, opprocs value will be '1', if single application is using that queue. So one application is using that queue.
+
+⦁	What is the command in Unix to direcly run the Channel?
+Ans: runmqchl, starts the sender/requester channel
+
+If the channel has to stop after 1hour how do u define Disconnect interval?
+Ans: We have attribute called disconnect interval(DISCINT) default with 6000 milli seconds and it can be change as our convenience.If the channel is idle for particular period(1hour(3600000milisecns)) defined disconnect interval, the channel will go to inactive state.  
+
+⦁	If the AIX appilcation sends a message to Windows application where do u specify a convert option?
+Ans: Receiving channel; Convert (YES) in channel definition
+
+⦁	If MQseries wants to know the conversation obtained by Sending application sends a message to Server, which option you use in message descriptor?
+Ans: MQGMO_CONVERT option is specified in the Options field of the MQGMO structure passed to an MQGET call
+
+⦁	When a message sending from one channel to another and if the message needs to be changed in header of the message where do u change  it?
+Ans: User cannot change the message header, system will automatically change it. Message header contains msgid and correlation id generated by system.
+
+⦁	If a channel is defined with TCP then which field will tell you the TCP value?
+Ans:  Transition type while defining channel.TRPTYPE
+
+⦁	There are two queue manager connected. For using SSL on channel, what all the required parameters to be defined.
+Ans:
+
+⦁	On unix where are the ssl certificates stored
+Ans:  key repository(example /var/mqm/qmgrs/QM1/ssl/key.sth)
+
+⦁	 the queuemanger wants to authinicate the client , which option should be used to set.
+Ans: SETMQAUT
+
+⦁	On window which command will display the queuemanger status
+Ans: DSPMQ
+
+⦁	from windows to unix client connection is setup. which protocol to use 
+Ans: underlying communications protocols
+
+⦁	for moving all unprocessed messages should be moved to another queue which option should be set on queue definition	
+Ans:  Backoutqueue
+
+⦁	the queue is damaged which is the option to recreate the queue.
+Ans: rcrmqobj –t qname
+
+
+
+
+⦁	only one message requires to be encrypted which exit best option for
+Ans:
+
+⦁	Which attribue of the DEFINE PROCESS command have the name of the application  executable file, specified as a fully qualified file name
+Ans: Application id(“”), Application type()
+
+⦁	there are two queuemangaers QM1 & QM2 . QM1 is having sender channer. The channel in  QM2 needs to be stared to start the channel in QM1. which type of  channel is QM2.
+Ans:  Receiver channel
+
+⦁	Which exit is used to perform compression during transmission
+Ans: Channel exit programs(send and receive exits)
+
+⦁	What happens when a message cannot be delivered in the distribution list.
+Ans:  If any destinations fail, the MCA establishes which ones have failed so that it can generate exception reports for them and can try to re-send the messages to them
+
+⦁	when the cluster is crashed the queumanger will go down? or is uses its partial repositories
+Ans:  Uses its partial repositories
+
+⦁	What is the parameter used to spceify the deadletter queue during crtmqm.
+Ans: -u system.dead.latter.queue
+
+⦁	What does SHORTRTY in the channel definition specify? 
+Ans:  Number of times the channel is to try to allocate a session with its partner.if the initial allocation attempts faile, the short retrycount number is decremented and the channel retries the remaining number of times.
+
+Question & Answers – part 5
+
+⦁	The command for creating a dead-letter queue in UNIX is ?
+Ans: crtmqm –u SYSTEM.DEAD.LETTER.QUEUE –Q Qmgr name
+
+⦁	IF undelivered message is simply put on the dead-letter queue at the receiving end, does channel and its transmission queue available?
+Ans: Yes, channel and transmission queue available to process other messages.
+
+⦁	Which configuration file in UNIX systems contains configuration parameters for the queue 
+manager?
+Ans: qm.ini
+
+⦁	The only options to restart a Queue Manager is the Start command . Is it True?
+ 	Ans:True
+
+⦁	Object names in MQSC commands are folded to uppercase, unless the names are not  enclosed within single quotation marks ?
+ 	Ans:Yes
+
+
+⦁	How can you terminate command input explicitly?
+Ans:ENDMQCSV
+
+⦁	To stop working with MQSC commands interactively, which MQSC command is used :
+Ans:Endmqcsv
+
+⦁	what happens if you don’t specify queue manager name in runmqsc command?
+Ans: Defalult Qmanager will run
+
+⦁	can you run control commands from runmqsc?
+Ans: NO
+
+⦁	Using runmqsc, which attribute of the queue manager will list the version of the MQSeries currently being used?
+Ans: Dspmqver
+
+⦁	When you use the LIKE attribute on a DEFINE command, you are copying the queue attributes What about messages on that queue?
+Ans: It wont copy the msg
+
+⦁	If you decrease the maximum message length on an existing queue, existing messages are  affected ?
+Ans:Existing messages are not effected 
+
+⦁	MQSeries provides a sample queue browser that you can use to look at the contents of the messages on a queue.  what two input parameters are required to use it?
+Ans: Queue name and queuemanager name
+
+⦁	An alias queue provides a way of referring indirectly to another queue. What type of queue can be referred?
+Ans:Local queue or model queue
+
+⦁	Can An alias queue can be deleted, if an application currently has the referred queue open?
+Ans: You cannot delete an alias queue if an application currently has the queue open
+
+
+
+⦁	What is the convenient method for applications to create queues as they are required ?
+Ans: Model queues provide a convenient method for applications to create queues as r	required.
+
+⦁	Triggering requires a number of queue attributes to be defined on the application queue. How do you enable triggering itself?
+Ans: TRIGGER  ON 
+
+⦁	When a trigger event occurs, the queue manager puts a trigger message on the initiation  queue specified in the application queue definition.  Do Initiation queues need special settings ?
+Ans: NO
+
+⦁	Which attribue of the DEFINE PROCESS command have the name of the application	executable file, specified as a fully qualified file name ? 
+Ans: Application id(“”) Application type()
+
+
+Question & Answers – part 6
+
+⦁	Will PCF commands cover the same range of functions provided by the MQSC facility?
+Ans: Yes
+
+⦁	What is the character limit on properties of PCF commands?
+Ans: Object attributes specified in MQSC commands are shown in this book in uppercase (for example, RQMNAME), although they are not case sensitive.MQSCattribute names are limited to eight characters. Object attributes in PCF commands, which are not limited to eight characters, are shown in this book in italics. For example, the PCF equivalent of RQMNAME is RemoteQMgrName.
+
+⦁	What data type is used by MQAI to performs administration tasks on a queue manager
+Ans:databags.(MQAI performance an administration task on queuemanager  through the use of databags. Data bags allow you to handle propertie of objects in a way that is easier than using PCFs.)
+
+⦁	What is the only common property for both sender-receiver channel pair?
+Ans: we have to give same channel name for sender and receiver channel (channel())
+
+⦁	Which agent in MQ will take care of taking messages from the transmission queue and put 	them on the communication link between the queue managers
+Ans: Message channel agents
+
+
+⦁	To set up a cluster, what channel definitions MUST be defined?
+Ans: cluster sender channel
+
+⦁	Which paramater is not required for defining the receiver channel at the source queue manager.	
+Ans:conname()
+
+⦁	Will stopping a queue manager ends the command server associated with it?
+Ans:NO
+
+⦁	Which MQSC attribute defines whether a queue is a transmission queue or a normal queue ?
+Ans:usage(Normal) for local queue, Usage(xmitq) for transmission queue
+
+⦁	The channel provides a one-way link to the remote queue manager. Messages are queued at the transmission queue until the channel can accept them. When you define a channel, you must specify a transmission queue name at which end of the message channel.
+Ans:  SENDER CHANNEL
+
+⦁	Is there an attribute of the local queue manager where the transmission queue name can be defined?
+Ans: USAGE(XMITQ)
+
+⦁	 In addition to locating a queue on another queue manager, Can you use a local definition of 
+a remote queue for any other purposes?
+Ans: NO
+
+⦁	When is data conversion recommended ?
+Ans: The data-conversion exit is invoked as part of the processing of the  MQGETcall in order to convert the application message datato the Representation required by the receiving application. Conversion of the application message  data is optional — it requires the GMCONV option to be specified on the MQGET call.
+
+⦁	When you have used the CCSID attribute of the ALTER QMGR command to change the CCSID of  the queue manager.  What should be done to use the changed CCSID value ?
+Ans:Stop and Restart the queumanager to ensure that all applications,including the  command server and channels programs are stoped and restart.This is necessary  because any application that running when the quemanager ccsid changed continue to use exiting ccsid.
+
+⦁	Which file on UNIX platforms, users can modify MQSeries configuration attributes within an MQSeries configuration file to effect changes for MQSeries on the node as a whole.
+Ans: mqs.ini
+
+⦁	Which file on UNIX platforms, users can modify MQSeries configuration attributes within a queue manager configuration file to effect changes for specific queue managers.
+Ans: qm.ini
+
+⦁	Which file contains the following details?
+a.  The name of the default queue manager
+b.  The names of the queue managers
+c.  The location of the files associated with each of them
+Ans:mqs.ini
+
+⦁	 In MQSeries for UNIX systems, the AuthorizationService stanza and its associated ServiceComponent stanza are added automatically when the queue manager is created, but can be overridden through the use of :-
+Ans: Mqsnoaut. Any other Servicecomponent  stanzes must be added manually.
+
+⦁	MQSeries queue managers handle the transfer of information that is potentially valuable, so which types of security controls you need to consider ?
+Ans: Identification and authentication, Acess control, confidentialty, Data integrity,Non-repudation.    
+
+⦁	do you need to be a member of the mqm group to issue MQI calls from an application program  (unless you want to use the fastpath bindings on the MQCONNX call).
+Ans:  Yes you have to be member of mqm group to issue MQI calls.
+
+⦁	When are the security checks made for a typical application
+Ans: connecting to the queuemanager (MQCONN orMQCONNEX calls)
+Opening the object(MQOPEN or MQPUT1 calls)
+Putting and getting msgs(MQPUT or MQGET calls)
+              Closing the object(MQCLOSE)
+⦁	The OAM maintains an access control list (ACL) for each resource that it controls	Authorization  Data is stored on which  local queue?
+Ans: SYSTEM.AUTH.DATA.QUEUE
+
+⦁	What is the command used to change the authorizations to an object or to a class of objects. 	
+Ans: SETMQAUT
+
+⦁	Sizes ?
+Qmanager -> 10000 Msgs Maxmsglength 4 Mb
+Queue ->5000 Msgs Maxmsglength 4 Mb
+
+
+2) Difference between MQSC commands and Control commands? 
+MQSC Commands - These commands are used to handle the admin related functions for the components that are present in the MQ Series. In general MQSC commands are used for creating and maintaining Message channels, Queue Managers, Clusters etc…
+Control Commands - These commands are used to manage the processes and services that are helpful in the functioning of the MQ Series. In general these commands are used for Channel listener, Channel Initiator, Trigger monitor etc…
+
+3) SCRIPT COMMANDS-
+After entering in to queue manager we can find script commands.
+Script commands are same for every queue manager.
+(These Commands should be used in CAPITAL LETTERS)
+  DEFINE -To define/create MQ manager objects like queue, Channels, process, and listener.
+ALTER -to update or modify the existing objects
+DISPLAY -to view all the properties of a particular object or to 	Display all objects
+DELETE -to delete created objects
+CLEAR -to clear the message from the queue
+END -to come out of the queue manager
+PING -to check whether other side channel / queue manager is ready to accept our request.
+START - to start the particular channel or listener
+STOP -to stop particular channel or listener
+REFRESH -used to refresh the security every time after giving or executing, set mgr or command      
+for queue manager or object
+RESET -used to reset channel,cluster,queue manager
+RESOLVE -to resolve the channel which is in indoubt state
+SUSPEND -to suspend a queue manager from a cluster environment
+RESUME -to remove a queue manager from a cluster environment
+
+4) What’s the message code for Stopping a Queue Manager?
+AMQ4044 Queue manager stopping
+
+5) What about Initializing & Binding states?
+Before running state first the channel will initializes the listener & Binds with the Receiver Channel then it goes into running mode.
+
+6) Tell me Some Channel Attributes?
+Batch Heartbeat Interval (BATCHHB) This heartbeat interval allows a sending channel to verify that the receiving channel is still active just before committing a batch of messages. If the receiving channel is not active, the batch can be backed out rather than becoming in-doubt, Batch interval (BATCHINT), Batch size (BATCHSZ), Channel type (CHLTYPE), Cluster (CLUSTER), Cluster namelist (CLUSNL), Connection name (CONNAME), Convert message (CONVERT), Disconnect interval (DISCINT), Heartbeat interval (HBINT), KeepAlive Interval (KAINT), Long retry count (LONGRTY), Long retry interval (LONGTMR), Maximum message length (MAXMSGL)
+
+7) Why is Channel RETRYINT attribute used? 
+If a message is places in DLQ because of put inhibited or queue full condition, the DLQ handler attempts to put the message back to the destination queue. This interval is called as RETRYINT by default the retry interval is 60 seconds.Receiver Cluster Receiver Requester 
+
+
+8) What is channel disconnect interval?
+This is a time-out attribute, specified in seconds, for the server, cluster-sender, and cluster-receiver channels. The interval is measured from the point at which a batch ends, that is when the batch size is reached or when the batch interval expires and the transmission queue becomes empty. If no messages arrive on the transmission queue during the specified time interval, the channel closes down
+
+9) Explain the channel attribute BATCHSIZE?
+BATCHSIZE denotes the maximum number of messages that can be sent through a channel before taking a checkpoint. This parameter is valid only for channels with a channel type (CHLTYPE) of SDR, SVR, RCVR, RQSTR, CLUSSDR, or CLUSRCVR. The value must be in the range 1 through 9999.
+
+10) What are the ways to start a channel?
+Use the MQSC command START CHANNEL
+Use the control command runmqchl to start the channel as a process
+Use the channel initiator to trigger the channel
+Type of channel states
+Inactive and Current- Stopped, Starting, Retrying and Active
+
+11) What are the three options for stopping channels? 
+QUIESCE FORCE TERMINATE
+
+12) What are the components of message channel?
+A queue manager to communicate with another queue manager uses message channel. The components of a message channel are Sender Message channel agent Sender MCA is a program that transfers messages from a transmission queue to a communication link Receiver MCA It transfers messages from the communication link into the target queueCommunication protocol Responsible for transferring messages A message channel is unidirectional.
+
+13) Channel Errors? 
+Due to 1. Xmitq is set to get disabled 2. Network Issues 3.QueueManager Stopped 4. Listener is not running 5.TriggerTurned Off
+
+14) What is MQOO_BIND_ON_OPEN option on the MQOPEN call ?
+When this attribute is set it forces all the messages sent to this queue to be sent to the same instance of the queue (go to the same queue in cluster)
+
+15) Difference between MQPUT and MQPUT1 call ?
+The MQPUT1 call always operates as though MQOO_BIND_NOT_FIXED were in effect, that is, it always invokes the workload management routine.
+
+16) What happens if channel terminates when fast non-persistent messages are in transit?
+If a channel terminates while fast, non-persistent messages are in transit, the messages are lost and it is up to the application to arrange for their recovery if required. If the receiving channel cannot put the message to its destination queue then it is placed on the dead letter queue, if one has been defined. If not, the message is discarded.
+
+17) What happens when a message cannot be delivered?
+Message-retry If the MCA is unable to put a message to the target queue for a reason that could be transitory (for example, because the queue is full), the MCA has the option to wait and retry the operation later
+Return-to-sender If message-retry was unsuccessful, or a different type of error was encountered, the MCA can send the message back to the originator
+Dead-letter queue If a message cannot be delivered or returned, it is put on to the dead-letter queue (DLQ). You can use the DLQ handler to process the message
+Recovery scenario Disk Drive Full, damaged Queue manager object, Damaged single object, Automatic media recovery failure
+MQ ensures that messages are not lost by maintaining records (logs) of the activities of the queue managers that handle the receipt, transmission, and delivery of messages
+
+18) How to Process Messages from the Dead-letter-Queue?
+We can Process the DLQ messages using runmqdlq command for sending messages to the destination Queues or target Queues. Use the runmqdlq command to start the dead-letter queue (DLQ) handler, which monitors and handles messages on a dead-letter queue. 
+runmqdlq QName QMgrName 
+Use the Dead-Letter-Queue-Handler to perform various actions on selected messages by specifying a set of rules that can both select a message and define the action to be performed on that message. 
+The runmqdlq command takes its input from stdin. When the command is processed, the results and a summary are put into a report that is sent to stdout.
+19) Which field of the MQDLH structure contains a reason code that identifies why the message is on the DLQ? 
+Reason field
+
+20) What is completion code(MQCC) and reason code(MQRC)? 
+Completion code gives the status of the current transaction it can be 0, 1, 2. 0- for Successful completion (MQCC_OK), 1- Warning (MQCC_WARNING), 2- call failed (MQCC_FAILED). Reason code is that which gives the reason for which the transaction fails it can be MQRC_NONE, MQRC_BACKED_OUT etc.
+
+21) What is Correl ID?
+This is a byte string that the application can use to relate one message to another, or to relate the message to other unit of work that the application is performing. The correlation identifier is a permanent property of the message, and persists across restarts of the queue manager
+
+22) Explain commit and Back Out units of work?
+When a program puts a message on a queue within a unit of work, that message is made visible to other programs only when the program commits the unit of work. 
+Commit To commit a unit of work, all updates must be successful to preserve data integrity. If the program detects an error and decides that the put operation should not be made permanent, it can back out the unit of work.
+Back Out When a program performs a back out, WebSphere MQ restores the queue by removing the messages that were put on the queue by that unit of work. The way in which the program performs the commit and back out operations depends on the environment in which the program is running
+
+23) BackoutCount (MQLONG)? 
+This is a count of the number of times that the message has been previously returned by the MQGET call as part of a unit of work, and subsequently backed out. BackoutCount is the number of times the application tried and failed to put the messages in the Queue
+
+24) What is segmentation and explain segmentation Flag?
+When a message is too big for a queue, an attempt to put the message on the queue usually fails. Segmentation is a technique whereby the queue manager or application splits the message into smaller pieces called segments, and places each segment on the queue as a separate physical message. The application that retrieves the message can either retrieve the segments one by one, or request the queue manager to reassemble the segments into a single message that is returned by the MQGET call.
+
+25) What are Namelist? when do you use it? 
+A namelist is a WebSphere MQ object that contains a list of other WebSphere MQ objects. Typically, namelists are used 
+By trigger monitors, where they are used to identify a group of queues.
+Namelists are also used with queue manager clusters to maintain a list of clusters referred to by more than one WebSphere MQ object.
+The advantage of using a namelist is that it is maintained independently of applications; it can be updated without stopping any of the applications that use it. Also, if one application fails, the namelist is not affected and other applications can continue using it. Namelists are also used with queue manager clusters to maintain a list of clusters referred to by more than one WebSphere MQ object
+
+26)What are name services?
+The name service is an installable service that provides support to the queue manager for looking up the name of the queue manager that owns a specified queue.
+
+27) What is Local units of work (uses a single-phase commit process) and Global unit of Work (uses a   Two - phase commit process)?
+Local unit of work Units of work that involve only the queue manager are called local units of work. Syncpoint coordination is provided by the queue manager itself (internal coordination) using a single-phase commit process.
+Use global units of work when you also need to include updates to resources belonging to other resource managers. Here the coordination can be internal or external to the queue manager uses a two-phase commit
+
+28) How will we start a command server? 
+Depending on the value of the queue manager attribute, SCMDSERV, the command server is either started automatically when the queue manager starts, or must be started manually. 
+Start using strmqcsv saturn.queue.manager where saturn.queue.manager is the QM name
+Display dspmqcsv Stop endmqcsv
+
+29) When we use CCSID attribute of the ALTER QMGR command to change the CCSID of the QM  what are the components that need to be restarted? 
+Stop and restart the queue manager, stop and restart command server (A command server processes command messages) and channel programs 
+
+30) What is a MQ Series Queue manager Configuration file (qm.ini)? 
+A queue manager configuration file (qm.ini) to effect changes for specific queue managers. There is one qm.ini file for each queue manager on the node. (A queue manager configuration file, qm.ini, contains config information relevant to a specific queue manager. There is one queue manager configuration file for each queue manager. The qm.ini file is automatically created when the queue manager with which it is associated is created. For example, the path and the name for a configuration file for a queue manager called QMNAME is/var/mqm/qmgrs/QMNAME/qm.ini)
+
+31) What is name transformation in naming a Queue manager Configuration File?
+A qm.ini file is held in the root of the directory tree occupied by the queue manager. For example, the path and the name for a configuration file for a queue manager called QMNAME is /var/mqm/qmgrs/QMNAME/qm.ini A directory name is generated based on the queue manager name. This process is known as name transformation.
+
+
+32) What is a Websphere MQ configuration file (mqs.ini)? 
+Contains information relevant to all the queue managers on the node. It is created automatically during installation (The WebSphere MQ configuration file, mqs.ini, contains information relevant to all the queue managers on the node. It is created automatically during installation. The mqs.ini file for WebSphere MQ for UNIX systems is in the /var/mqm directory. It contains v The names of the queue managers v The name of the default queue manager The location of the files associated with each of them)
+
+33) How can we edit the configuration files? 
+Automatically using commands that change the configuration of queue managers on the node, manually using a standard text editor
+
+34) When security checks are made?
+Connecting to the queue manager (MQCONN or MQCONNX calls), Opening the object (MQOPEN or MQPUT1 calls), Putting and getting messages (MQPUT or MQGET calls), Closing the object (MQCLOSE) 
+
+35) What is FFST? 
+First Failure Support Technology For MQSeries for UNIX systems, FFST information is recorded in a file in the /var/mqm/errors directory. These errors are normally severe, unrecoverable errors, and indicate either a configuration problem with the system or an MQSeries internal error. The files are named AMQnnnnn.mm.FDC, where nnnnn Is the ID of the process reporting the error mm Is a sequence number, normally 0 When a process creates an FFST record, it also sends a record to syslog. The record contains the name of the FFST file to assist in automatic problem tracking
+
+36)Creating Damaged Objects Using Log files?
+Rcdmqimg Use this command to write an image of an object, or group of objects, to the log for use in media recovery. This command can only be used when using linear logging.
+Use the associated command rcrmqobj to recreate the object from the image. 
+Rcrmqobj Use this command to recreate an object, or group of objects, from their images contained in the log. This command can only be used when using linear logging
+Use the associated command, rcdmqimg, to record the object images to the log.
+
+Types of recovery 
+Restart recovery When you stop WebSphere MQ in a planned way.
+Crash recovery When a failure stops WebSphere MQ.
+Media recovery To restore damaged objects.
+
+37) What are the locations and files of the Error Logging?
+MQ Series Level Errors
+C\ProgramFiles\IBM\WebSphere MQ\errors  
+AMQERR01.LOG, AMQERR02.LOG, AMQERR03.LOG
+Qmanager Level errors
+C\ProgramFiles\IBM\WebSphere MQ\Qmgrs\errors  
+AMQERR01.LOG, AMQERR02.LOG, AMQERR03.LOG
+
+
+38) Commands For Authorization
+1.setmqaut Command used to change the authorizations to a profile, object or class of objects. Authorizations can be granted to, or revoked from, any number of principals or groups. 
+2.dspmqaut Command to display the current authorizations to a specified object. If a user ID is a member of more than one group, this command displays the combined authorizations of all the groups.
+Only one group or principal can be specified.
+3.dmpmqaut Command to dump the current authorizations to a specified object.
+
+39) What are the steps to be followed in working with SSL on an UNIX environment?
+1.Setting up a key repository 	
+2.Working with a key repository
+3.Obtaining personal certificates 	
+4.Managing digital certificates
+5.Configuring for cryptographic hardware 	
+6.Mapping DNs to user IDs
+7.Adding personal certificates to a key repository
+
+40) Websphere MQ installation naming consideration? 
+Ensure that the machine name does not contain any spaces. If you insatall in such a machine you cannot create and Queue managers. Names for userId and group must no longer that 20 characters
+
+41) What is CCSID? 
+This defines the character set of character data in the message. If you want to set this character set to that of the queue manager, you can set this field to the constant MQCCSI_Q_MGR or MQCCSI_INHERIT. When you get a message from a queue, compare the value of the CodedCharSetId field with the value that your application is expecting. If the two values differ, you might need to convert any character data in the message or use a data-conversion message exit if one is available
+Channel Communication Paths between Queue Managers.
+
+42) Tell Some Default objects (43 objects)
+Queues 
+SYSTEM.DEFAULT.LOCAL QUEUE SYSTEM.DEFAULT.MODEL.QUEUE
+SYSTEM.DEFAULT.REMOTE.QUEUE SYSTEM.DEFAULT.ALIAS.QUEUE
+SYSTEM.DEFAULT.INITIATION.QUEUE SYSTEM.DEAD.LETTER.QUEUE
+
+Channel Queues 
+SYSTEM.CHANNEL.INITQ SYSTEM.CHANNEL.SYNCQ
+
+Admin Queues 
+SYSTEM.ADMIN.ACCOUNTING.QUEUE
+SYSTEM.ADMIN.ACTIVITY.QUEUE
+SYSTEM.ADMIN.COMMAND.QUEUE
+SYSTEM.ADMIN.STATISTICS.QUEUE
+SYSTEM.ADMIN.TRACE.ROUTE.QUEUE
+
+Channels 
+SYSTEM.AUTO.RECEIVER SYSTEM.AUTO.SVRCONN
+SYSTEM.DEF.CLUSRCVR SYSTEM.DEF.CLUSSDR
+SYSTEM.DEF.RECEIVER SYSTEM.DEF.REQUESTER
+SYSTEM.DEF.SENDER SYSTEM.DEF.SERVER 
+SYSTEM.DEF.SVRCONN
+
+Listeners 
+SYSTEM.DEFAULT.LISTENER.TCP
+SYSTEM.DEFAULT.LISTENER.SPX
+SYSTEM.DEFAULT.LISTENER.NETBIOS 
+SYSTEM.DEFAULT.LISTENER.LU62
+
+Process Def 
+SYSTEM.DEFAULT.PROCESS
+
+Services 
+SYSTEM.DEFAULT.SERVICE SYSTEM.BROKER
+
+Name Lists 
+SYSTEM.DEFAULT.NAMELIS 
+
+Event Queues 
+SYSTEM.ADMIN.CHANNEL.EVENT
+SYSTEM.ADMIN.LOGGER.EVENT
+SYSTEM.ADMIN.PERFM.EVENT
+SYSTEM.ADMIN.QMGR.EVENT
+
+43) What are advantages of creating Aliases? Why do we create Alias? 
+When sending messages Re mapping the queue-manager name when sending messages, Altering or specifying the transmission queue when sending messages, Determining the destination when receiving messages, Using a queue manager as a gateway into the  cluster. Gives different application different levels of access authority to the target Queue Allows different applications to work with the same queue in different way Simplifies maintenance, migration and workload balance
+
+44) What are the parameters required to put a message on a queue (or) putting a message on queue parameters?
+Requires a Connection handler (Hconn), a Queue handler (Hobj), a description of the message that you want to put on the queue (MQMD), Control information, message length, the message data itself
+
+
+45) Getting messages for a queue? 
+You can remove a message from the queue so that other programs can no longer see the message, you can copy a message, leaving the original message on the queue. This is known as browsing. You can remove the message once you have browsed it. In both cases, you use the MQGET call, but first your application must be connected to the queue manager, and you must use the MQOPEN call to open the queue.
+
+46) What happens when a message is put in a PUT-INHIBITED Queue?
+The messages are put in the dead letter queue. If a channel is unable to put a message to the target queue because that queue is full or put inhibited, the channel can retry the operation a number of times (specified in the message-retry count attribute) at a given time interval (specified in the message-retry interval attribute). Alternatively, you can write your own message-retry exit that determines which circumstances cause a retry, and the number of attempts made. The channel goes to PAUSED state while waiting for the message-retry interval to finish
+
+47) What is syncpoints? 
+Syncpoint coordination is the process by which units of work are either committed or backed out with data integrity. The decision to commit or back out the changes is taken, in the simplest case, at the end of a transaction. However, it can be more useful for an application to synchronize data changes at other logical points within a transaction. 
+These logical points are called syncpoints (or synchronization points) and the period of processing a set of updates between two syncpoints is called a unit of work
+
+48) In-doubt Channels? How will you resolve this ?
+An in-doubt channel is a channel that is indoubt with the remote channel about which messages has been sent and received
+Solution We can do Commit or Rollback the messages which are in doubt.
+
+Scenarios
+Queue open failed?
+*Reason On an MQCONN or MQCONNX call, the value specified for the QMgrName parameter is not valid or not known
+*Resolution we must correct the configuration information 
+
+Queue not found?
+*Reason Code 2085 MQRC_UNKNOWN_OBJECT_NAME 
+*Resolution check for the Queue name in the QManager if not found define it. 
+
+Messages sent to DLQ?
+*Reason code 2218 Message too big for Channel 
+*Investigation Examine the contents of the dead-letter queue. Each message is contained in a structure that describes why the message was put to the queue, and to where it was originally addressed. Also look at previous error messages to see if the attempt to put messages to a dead-letter queue failed.
+
+*Resolution change the channel size as required, if the channel is a cluster channel then do a REFRESH cluster so that it will reflect to the other QM’s, then reprocess the message.
+
+Message piling(FULL) up in a Queue?
+*Investigation Check for the log files (/var/mqm/qmgrs/<qmgrname>/errors/*.log), The messages were not being processed because of very high workload.
+
+*Resolution SSL 
+*Authentication failure 
+The SSL client does not have a certificate
+A certificate has expired or is not yet active
+A certificate is not supported
+A certificate is corrupted
+May be ssl version upgradation
+
+Channel refuses to run or channel retry?
+*Reason A mismatch of name between a sending and receiving channels, Incorrect channel type specified, A receiver channel might be in stopped state, the connection might not be defined Correctly, there might be a problem with communication software.
+
+*Resolution Alter the Queue and REFRESH the cluster to reflect the change in the information stored in the partial repository
+
+49) Handling messages more than 4 MB?
+Increase the Queue and Queue manager MaxMsgLength attributes, Use segmented messages (Messages can be segmented by either the application or the Queue manager), use reference message.
+DQM DISTRIBUTED QUEUEING MANAGEMENT
+Setuping & Controlling of Message Channel in Message Queuing for Q Managers on Distributed Systems.
+
+50) What is the SSL Version used in WMQ5.3?
+Version 3.0
+
+51) NPMSPEED FAST. What happens if the channel goes down?
+Nonpersistent message speed (NPMSPEED) It is used to specify the speed at which nonpersistent messages are to be sent. It can take on two values either ‘normal’ or ‘fast’. The default is ‘fast’, which means that nonpersistent messages on a channel are not transferred within transactions. Non persistent messages are lost if there is a transmission failure or if the channel stops when the messages are in transit.
+
+
+52) What is SSL?
+Secure Sockets Layer (SSL) is a protocol designed to allow the transmission of secure data over an insecure network. SSL makes use of digital certificates to enable authentication of the partner. It also uses encryption to prevent eavesdropping and hash functions to enable detection of tampering. It can be used with both MCA channels for queue manager to queue manager communication and MQI channels for client applications connecting to a queue manager
+
+53) What are the algorithms in SSL?
+A CipherSuite is a suite of cryptographic algorithms used by an SSL connection. A suite comprises three distinct algorithms
+The key exchange and authentication algorithm, used during the SSL handshake
+The encryption algorithm, used to encipher the data
+The MAC (Message Authentication Code) algorithm, used to generate the message digest
+
+54) How will you change the log file size? 
+ You cannot change the log file size. For this you need to drop and re-create the queue manager. The number of log files primary & secondary can be changed but you need to restart the Q manager for the changes to take effect.
+
+55) What is Triggering?
+Web Sphere MQ enables you to start an application automatically when certain conditions on a queue are met. For example, you might want to start an application when the number of messages on a queue reaches a specified number. This facility is called triggering
+
+56) How many ways of Triggering?
+EVERY A trigger event occurs every time that a message arrives on the application queue. Use this type of trigger if you want a serving program to process only one message, then end. 
+FIRST A trigger event occurs only when the number of messages on the application queue changes from zero to one. Use this type of trigger if you want a serving program to start when the first message arrives on a queue, continue until there are no more messages to process, then end. 
+DEPTH A trigger event occurs only when the number of messages on the application queue reaches the value of the TriggerDepth attribute.
+
+57) What are the Trigger types available Explain? 
+a. Application triggering b. Channel Triggering
+
+a) In the case of application triggering the components are Application queue This is the message queue associated with an application Process A process definition defines the application to be used to process messages from the application queue. Initiation queue The queue manager monitors the application queue. If the trigger type of the application queue is set to Every then whenever a message is put to the application queue, the q manager looks into the process definition and puts a message having the application name and other details to the initiation queue Trigger monitor The trigger monitor gets the trigger message from the initiation queue and starts the program specified.
+
+b) For channel triggering the transmission queue is monitored and when messages are put in the transmission queue, the q manager puts a message in the channel initiation queue. The channel initiator is the program which monitors the initiation queue and starts the sender MCA. For the message to reach the target queue, the channel listener has to be running in the target queue manager
+
+Channel Triggering Conditions
+⦁	Trigger ON 
+⦁	Trigger type(first every depth)
+⦁	Trigger data(channel name which is to be fired)
+⦁	Initiation queue(SYSTEM.CHANNEL.INITQ)
+
+Channel Triggering Background process:
+1. The local queue manager places a message from an application or from a message channel agent (MCA) on the transmission queue.
+2. When the triggering conditions are fulfilled, the local queue manager places a trigger message on the initiation queue.
+3. The long-running channel initiator program monitors the initiation queue, and retrieves messages as they appear.
+4. The channel initiator processes the trigger messages according to information contained in them. This information may include the channel name, in which case the corresponding MCA is started.
+5. The channel listener running in the target q mgr starts the receiving MCA
+
+Application Triggering Conditions
+⦁	Trigger ON
+⦁	Trigger type (first every depth)
+⦁	Initiation queue (SYSTEM.DEFAULT.INITIATION.QUEUE our own defined local queue)
+⦁	Process (NOTEPAD)
+⦁	DEFINE QLOCAL (LQ) TRIGGER TRIGTYPE (EVERY) INITQ (IQ) PROCESS (NOTEPAD).
+⦁	DEFINE PROCESS (NOTEPAD) APPLICID (NOTEPAD.EXE) APPLTYPE (WINDOWS)
+⦁	Runmqtrm –m QM1 –q IQ
+
+
+Application Triggering Background process:
+1. Whenever the message comes to triggered local queue, queue manager will fire trigger message with information called trigger type and the process definition (application which is to be triggered) in to the initiation queue (IQ) (our own queue).
+2. At the initiation queue a long running time program called trigger monitor will be watching (monitoring) the initiation queue.
+3. Whenever the trigger message occurs in the initiation the trigger monitor will pick the information and starts the application which is defined in the process.
+
+58) What is a Trigger monitor? 
+A trigger monitor is a continuously – running program that serves one or more initiation queues. When a trigger message arrives on an initiation queue, the trigger monitor retrieves the message. The trigger monitor uses the information in the trigger message. It issues a command to start the corresponding application/channel.
+
+59) What is the command used for the running trigger monitor?
+On Server side,  runmqtrm -m QMName -q Initiation QueueName
+On Client side,  runmqtmc -m QMName -q Initiation QueueName
+
+
+Command server
+The command server is an IBM MQ component that works with the command processor component. The command processor processes the commands and puts any replies as reply messages on to the reply-to queue that you specify. It processes channel initiator and queue-sharing group commands.
+Normally, the command server is started automatically when the queue manager is started. 
+Start | stop CMDSERV 
+or
+strmqcsv | endmqcsv (Qmgr.name)
+
+if you stop and restart the queue manager after the command server is stopped, only the persistent messages on the system-command input queue are processed when the command server is restarted. All nonpersistent messages on the system-command input queue are lost.
+
+dspmqcsv (Qmgr.name)
+- status of command server for particular  queue manager.
+
+Installation of MQ V7.5 coexisting with MQ V7.0.1 on Unix:
+
+- create separate folder “mqm80” under /opt
+
+# /opt/mqm80/bin/mqconfig
+	- command to check minimum requirements  for install MQ.
+
+#./crtmqpkg 1 | 2 |3 .. 
+	- it will list out MQ rpm files with prefix “2 | 3..”
+
+# cat /etc/opt/mqm/mqinst.ini
+	- will display multi mq installation details
+
+# dspmqinst
+	- display all the available installations
+
+# rpm --prefix /opt/mqm80 -ivh MQ*.rpm
+
+# . /opt/mqm80/bin/setmqenv -n Installation3
+	- to change environment
+	- can create a script that will run the setmqenv command.
+
+	# mkdir $HOME/bin
+# cd $HOME/bin
+# vi set-mq-80.sh
+
+#!/usr/bin/sh
+# Name: set-mq-80.ksh
+# Purpose: to set up the environment to run MQ 8.0
+. /opt/mqm80/bin/setmqenv -n Installation3
+
+# . set-mq-80.sh
+- to excecute the script
+
+# dspmq
+- will display qmgr's status as “ended immediately”
+
+#dspmq -o installation
+- will display qmgr name, installation name, installation path and installation version.
+
+
+
+
+# ------ End --------
+
+-Cannot use MQ 8.0 administrative commands to run an MQ 7.0, 7.1 or 7.5 queue manager
+
+
+
+- check the message depths
+dis q(*) curdepth(*)
+
+- stop all the channels
+#stop channel (*)
+
+- taking backup of data and log directories
+#cp -r /var/mqm/data and /var/mqm/log
+or
+#rsync /var/mqm/
+
+- taking backup of Qmgr objects
+#dmpmqcfg -all (Qmgr.name) > filename.tst
+
+
+- create directory to install newer version of MQ V7.5
+#/opt/mqm/MQ75
+
+
+
+
+
+
